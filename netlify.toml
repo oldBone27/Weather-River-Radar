@@ -1,0 +1,21 @@
+[build]
+  publish = "public"
+  functions = "netlify/functions"
+
+[functions]
+  node_bundler = "esbuild"
+
+[[redirects]]
+  from = "/api/flood/status"
+  to = "/.netlify/functions/flood-status"
+  status = 200
+
+[[redirects]]
+  from = "/api/flood/geocode"
+  to = "/.netlify/functions/flood-geocode"
+  status = 200
+
+[[redirects]]
+  from = "/health"
+  to = "/.netlify/functions/health"
+  status = 200
