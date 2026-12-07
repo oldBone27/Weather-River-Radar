@@ -39,7 +39,7 @@ export const FLOOD_PRESETS = {
   }
 };
 
-const CACHE_TTL_MS = 180 * 1000; // 3 minutes
+const CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
 const RAIN_LIST_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const statusCache = new Map();
 const levelHistory = new Map(); // stationKey -> [{ ts, level }]
