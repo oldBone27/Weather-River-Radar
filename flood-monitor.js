@@ -8,6 +8,7 @@ export const FLOOD_PRESETS = {
     lon: 101.484,
     highways: ['Federal Highway', 'NKVE'],
     waters: ['Klang River (Sg. Klang)', 'Seksyen 7 Lake Garden', 'Shah Alam Lake Garden (West)'],
+    areaTokens: ['selangor', 'klang', 'petaling', 'shah alam'],
     stationKeywords: ['bandar klang', 'sri muda', 'rasau', 'renggam', 'ttdi jaya', 'puchong drop', 'usj 1', 'sungai klang', 'sg. klang', 'kg. lombong', 'damansara']
   },
   'subang-fed': {
@@ -17,6 +18,7 @@ export const FLOOD_PRESETS = {
     lon: 101.588,
     highways: ['Federal Highway', 'LDP', 'KESAS'],
     waters: ['Sg. Damansara', 'Sg. Klang (USJ 1)', 'Subang Ria'],
+    areaTokens: ['selangor', 'petaling', 'subang'],
     stationKeywords: ['usj 1', 'ttdi jaya', 'taman mayang', 'kg. melayu subang', 'damansara', 'puchong drop']
   },
   'klang-town': {
@@ -26,6 +28,7 @@ export const FLOOD_PRESETS = {
     lon: 101.445,
     highways: ['Federal Highway', 'Shapadu', 'KESAS'],
     waters: ['Sg. Klang (Bandar Klang)', 'Sg. Rasau', 'Muara Klang'],
+    areaTokens: ['selangor', 'klang'],
     stationKeywords: ['bandar klang', 'muara klang', 'rasau', 'tugu keris', 'pekan meru', 'sri muda']
   },
   'kl-sentral': {
@@ -35,6 +38,7 @@ export const FLOOD_PRESETS = {
     lon: 101.686,
     highways: ['Federal Highway', 'NPE', 'AKLEH'],
     waters: ['Sg. Klang', 'Sg. Gombak', 'Sg. Batu'],
+    areaTokens: ['kuala lumpur', 'wp kuala lumpur', 'petaling'],
     stationKeywords: ['jalan 222', 'batu caves', 'gombak', 'ampang', 'seri kembangan', 'kg. gandhi']
   }
 };
@@ -177,6 +181,34 @@ async function fetchJpsStationsByState(stateCode = 'SEL') {
   return stations;
 }
 
+const MET_STATE_TOKENS = new Set([
+  'selangor', 'johor', 'perak', 'pahang', 'kedah', 'penang', 'pulau pinang',
+  'terengganu', 'kelantan', 'melaka', 'negeri sembilan', 'perlis', 'sabah', 'sarawak', 'malaysia'
+]);
+
+function matchesMetWarningArea(w, areaTokens = []) {
+  const text = `${w.warning_issue?.title_en || ''} ${w.text_en || ''} ${w.text_bm || ''}`.toLowerCase();
+  const normalized = areaTokens.map((t) => String(t || '').trim().toLowerCase()).filter(Boolean);
+  const districtTokens = normalized.filter((t) => !MET_STATE_TOKENS.has(t));
+  const stateTokens = normalized.filter((t) => MET_STATE_TOKENS.has(t));
+
+  if (districtTokens.some((tk) => text.includes(tk))) return true;
+
+  for (const st of stateTokens) {
+    if (!text.includes(st)) continue;
+    const escaped = st.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const m = text.match(new RegExp(`\\b${escaped}\\s*\\(([^)]+)\\)`, 'i'));
+    if (m) {
+      if (districtTokens.length === 0) return true;
+      const inner = m[1].toLowerCase();
+      if (districtTokens.some((tk) => inner.includes(tk))) return true;
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
 async function fetchMetWarnings(areaTokens = ['selangor', 'petaling', 'klang', 'shah alam']) {
   try {
     const resp = await fetch('https://api.data.gov.my/weather/warning/', {
@@ -193,8 +225,7 @@ async function fetchMetWarnings(areaTokens = ['selangor', 'petaling', 'klang', '
         const title = `${w.warning_issue?.title_en || ''} ${w.warning_issue?.title_bm || ''}`.toLowerCase();
         // Exclude maritime/sea wind warnings that aren't inland flood/rain threats
         if (/rough seas|laut bergelora|shipping|perkapalan/i.test(title)) return false;
-        const blob = JSON.stringify(w).toLowerCase();
-        return areaTokens.some((tk) => blob.includes(tk));
+        return matchesMetWarningArea(w, areaTokens);
       })
       .map((w) => ({
         titleEn: w.warning_issue?.title_en || 'Weather Warning',
@@ -249,7 +280,7 @@ async function fetchNearbyPhysicalRainGauges(lat, lon) {
   try {
     if (!rainStationCatalog.list.length || Date.now() - rainStationCatalog.fetchedAt > RAIN_LIST_TTL_MS) {
       const resp = await fetch('https://infobanjirjps.selangor.gov.my/JPSAPI/api/StationRainfalls', {
-        signal: AbortSignal.timeout(7000)
+        signal: AbortSignal.timeout(8500)
       });
       if (resp.ok) {
         const list = await resp.json();
@@ -270,29 +301,39 @@ async function fetchNearbyPhysicalRainGauges(lat, lon) {
 
     if (candidates.length === 0) return [];
 
-    const details = await Promise.allSettled(
-      candidates.map(async (c) => {
-        const dResp = await fetch(`https://infobanjirjps.selangor.gov.my/JPSAPI/api/StationRainfalls/${c.stationId}`, {
-          signal: AbortSignal.timeout(6000)
-        });
-        if (!dResp.ok) return null;
-        const d = await dResp.json();
-        return {
-          stationId: c.stationId,
-          name: d.stationName || c.stationName,
-          district: c.districtName || '',
-          basin: c.mainRiverBasin || '',
-          distanceKm: c.distanceKm,
-          hourlyMm: Number(d.hourlyRainfall ?? 0),
-          threeHourMm: Number(d.threeHoursRainfall ?? 0),
-          dailyMm: Number(d.dailyRainfall ?? 0),
-          updatedAt: d.statusLastUpdate || ''
-        };
-      })
-    );
-    return details
-      .filter((r) => r.status === 'fulfilled' && r.value)
-      .map((r) => r.value);
+    const fetchOneGauge = async (c, timeoutMs) => {
+      const dResp = await fetch(`https://infobanjirjps.selangor.gov.my/JPSAPI/api/StationRainfalls/${c.stationId}`, {
+        signal: AbortSignal.timeout(timeoutMs)
+      });
+      if (!dResp.ok) return null;
+      const d = await dResp.json();
+      return {
+        stationId: c.stationId,
+        name: d.stationName || c.stationName,
+        district: c.districtName || '',
+        basin: c.mainRiverBasin || '',
+        distanceKm: c.distanceKm,
+        hourlyMm: Number(d.hourlyRainfall ?? 0),
+        threeHourMm: Number(d.threeHoursRainfall ?? 0),
+        dailyMm: Number(d.dailyRainfall ?? 0),
+        updatedAt: d.statusLastUpdate || ''
+      };
+    };
+
+    const firstPass = await Promise.allSettled(candidates.map((c) => fetchOneGauge(c, 5500)));
+    const gauges = [];
+    const retryList = [];
+    firstPass.forEach((res, idx) => {
+      if (res.status === 'fulfilled' && res.value) gauges.push(res.value);
+      else retryList.push(candidates[idx]);
+    });
+    if (retryList.length > 0) {
+      const secondPass = await Promise.allSettled(retryList.map((c) => fetchOneGauge(c, 4000)));
+      secondPass.forEach((res) => {
+        if (res.status === 'fulfilled' && res.value) gauges.push(res.value);
+      });
+    }
+    return gauges.sort((a, b) => a.distanceKm - b.distanceKm);
   } catch {
     return [];
   }
@@ -419,7 +460,7 @@ export async function getFloodStatus(options = {}) {
 
   const areaTokens = name
     ? (customTokens.length > 0 ? customTokens : [loc.name.toLowerCase()])
-    : ['selangor', 'petaling', 'klang', 'shah alam'];
+    : (presetObj.areaTokens || ['selangor', 'petaling', 'klang', 'shah alam']);
   const [jpsRes, metRes, rainRes, gaugeRes] = await Promise.allSettled([
     fetchJpsStationsByState(stateCode === 'WPKL' ? 'SEL' : stateCode),
     fetchMetWarnings(areaTokens),
