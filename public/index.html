@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b111c" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>🌊 Weather &amp; River Radar</title>
+  <style>
+    :root {
+      --bg: #0b111c;
+      --surface: #121a28;
+      --elevated: #182334;
+      --border: #253449;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --teal: #2dd4bf;
+      --green: #10b981;
+      --yellow: #eab308;
+      --orange: #f97316;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 16px;
+      transition: box-shadow 0.3s ease;
+    }
+    body.red-alert-bridge {
+      box-shadow: inset 0 0 72px rgba(239, 68, 68, 0.8);
+      animation: bridgePulse 1.3s ease-in-out infinite;
+    }
+    @keyframes bridgePulse {
+      0%, 100% { background: #140709; box-shadow: inset 0 0 36px rgba(239, 68, 68, 0.52); }
+      50%      { background: #26080d; box-shadow: inset 0 0 88px rgba(255, 36, 52, 0.92); }
+    }
+    .wrap { max-width: 820px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+    .topbar { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .brand { display: flex; align-items: center; gap: 8px; font-size: 18px; font-weight: 800; }
+    .top-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .pill {
+      padding: 4px 11px; border-radius: 999px; font-size: 12px; font-weight: 700;
+      background: rgba(16,185,129,0.16); color: #34d399; border: 1px solid rgba(16,185,129,0.38);
+    }
+    .pill.alert { background: rgba(234,179,8,0.18); color: #fde047; border-color: #eab308; }
+    .pill.warning { background: rgba(249,115,22,0.22); color: #fdba74; border-color: #f97316; }
+    .pill.red { background: rgba(239,68,68,0.3); color: #fecaca; border-color: #ef4444; animation: blinkRed 0.9s infinite alternate; }
+    @keyframes blinkRed { from { opacity: 0.72; } to { opacity: 1; } }
+
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+    .presets-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .preset-btn {
+      padding: 5px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      border: 1px solid var(--border); background: var(--elevated); color: var(--text); cursor: pointer;
+    }
+    .preset-btn.active { background: rgba(45,212,191,0.14); border-color: var(--teal); color: var(--teal); }
+    .manage-btn {
+      margin-left: auto; padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 600;
+      border: 1px dashed var(--border); background: transparent; color: var(--muted); cursor: pointer;
+    }
+    .manage-btn:hover, .manage-btn.active { border-color: var(--teal); color: var(--teal); }
+
+    .editor { margin-top: 10px; padding: 10px; border-radius: 10px; background: #0d1420; border: 1px solid var(--border); display: flex; flex-direction: column; gap: 7px; }
+    .editor[hidden] { display: none !important; }
+    .row { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; }
+    input, button {
+      font: inherit; font-size: 12.5px; border-radius: 8px; border: 1px solid var(--border);
+      background: #0d1522; color: var(--text); padding: 7px 10px;
+    }
+    input { flex: 1; min-width: 120px; }
+    button { cursor: pointer; font-weight: 600; background: var(--elevated); white-space: nowrap; }
+    button:hover { border-color: var(--teal); }
+    button.primary { background: #0f766e; border-color: #14b8a6; color: #fff; }
+    button.danger { background: rgba(239,68,68,0.18); border-color: rgba(239,68,68,0.5); color: #fca5a5; }
+    button.confirm { background: #10b981; border-color: #34d399; color: #fff; }
+
+    .summary-box {
+      padding: 11px 13px; border-radius: 10px; background: #0e1624; border: 1px solid var(--border);
+      font-size: 13px; font-weight: 600; line-height: 1.5;
+    }
+    .summary-box.alert { border-left: 4px solid var(--yellow); background: rgba(234,179,8,0.08); }
+    .summary-box.warning { border-left: 4px solid var(--orange); background: rgba(249,115,22,0.12); color: #fdba74; }
+    .summary-box.red { border-left: 4px solid var(--red); background: rgba(239,68,68,0.16); color: #fecaca; }
+
+    .rain-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 8px; }
+    .rain-chip { padding: 8px 10px; border-radius: 8px; background: rgba(56,189,248,0.06); border: 1px solid rgba(56,189,248,0.24); }
+    .rain-chip.has-rain { background: rgba(56,189,248,0.16); border-color: rgba(56,189,248,0.55); }
+    .st-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
+    .st-card { padding: 10px 12px; border-radius: 9px; background: var(--elevated); border: 1px solid var(--border); }
+    .st-card.sev-ALERT { border-left: 4px solid var(--yellow); }
+    .st-card.sev-WARNING { border-left: 4px solid var(--orange); }
+    .st-card.sev-DANGER { border-left: 4px solid var(--red); }
+    .st-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; }
+    .st-val { font-family: ui-monospace, monospace; font-size: 13.5px; font-weight: 800; color: var(--teal); }
+    .st-meta { font-size: 11px; color: var(--muted); margin-top: 3px; }
+    details.qr-box { margin-top: 4px; padding: 8px 12px; border-radius: 9px; background: #0d1522; border: 1px solid var(--border); }
+    details.qr-box summary { cursor: pointer; font-size: 12px; font-weight: 600; color: var(--muted); user-select: none; }
+    .footer-note { font-size: 11.5px; color: var(--muted); text-align: center; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="topbar">
+      <div class="brand" id="brandTitle">🌊 天气与河道实时雷达</div>
+      <div class="top-actions">
+        <span class="pill" id="statusPill">--</span>
+        <button type="button" id="langBtn">EN</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="presets-row" id="presetsRow"></div>
+      <div class="editor" id="presetsEditor" hidden>
+        <div id="editList" style="display:flex;flex-direction:column;gap:6px;"></div>
+        <div class="row" style="padding-top:6px;border-top:1px dashed var(--border);">
+          <input type="text" id="newLbl" placeholder="按钮名称 (如：🏠 Pekan Nanas)" style="max-width:190px;" />
+          <input type="text" id="newQ" placeholder="地名或经纬度 (如：Pekan Nanas)" />
+          <button type="button" id="addPresetBtn">+ 添加</button>
+          <button type="button" id="saveCurBtn">📌 收藏当前</button>
+          <button type="button" id="resetPresetsBtn">↺ 恢复默认</button>
+        </div>
+      </div>
+      <div class="row" style="margin-top:9px;">
+        <input type="text" id="customInput" placeholder="输入自定义地点或经纬度 (如：Bangsar South / 3.065, 101.484)..." />
+        <button type="button" id="setLocBtn">📍 切换地点</button>
+        <button type="button" class="primary" id="refreshBtn">🔄 立即刷新</button>
+      </div>
+    </div>
+
+    <div class="card" style="display:flex;flex-direction:column;gap:10px;">
+      <div class="summary-box" id="summaryBox">正在同步 JPS 水位、物理雨量筒与 METMalaysia 实况...</div>
+      <div class="row">
+        <button type="button" class="danger" id="drillBtn">🚨 舰桥红警演习测试</button>
+        <button type="button" class="confirm" id="ackBtn" hidden>✅ 已收到（解除红警）</button>
+        <button type="button" id="snoozeBtn" hidden>⏸ 暂缓 30m</button>
+        <button type="button" id="soundBtn">🔊 提示音: 开</button>
+      </div>
+      <div class="rain-grid" id="rainGrid"></div>
+      <div class="st-grid" id="stationsGrid"></div>
+    </div>
+
+    <details class="qr-box" id="qrDetails">
+      <summary id="qrSummary">📱 手机扫码打开（不用时点此收起）</summary>
+      <div class="row" style="margin-top:10px;">
+        <img id="qrImg" alt="QR" width="128" height="128" style="border-radius:8px;background:#fff;padding:5px;" />
+        <div style="flex:1;min-width:200px;font-size:12px;color:var(--muted);">
+          <div id="qrDesc">把此页面部署到公网后，直接分享下方链接或二维码给同事手机打开：</div>
+          <div class="row" style="margin-top:6px;">
+            <code id="shareUrl" style="font-size:11.5px;padding:3px 7px;background:#162032;border-radius:4px;"></code>
+            <button type="button" id="copyBtn">📋 复制链接</button>
+          </div>
+        </div>
+      </div>
+    </details>
+
+    <div class="footer-note" id="footerNote">每 3 分钟自动静默刷新 · JPS Public InfoBanjir + InfoBanjir Selangor + METMalaysia + Open-Meteo</div>
+  </div>
+
+  <script>
+    const LOC_KEY = 'wrr_loc_v1';
+    const PRESETS_KEY = 'wrr_presets_v1';
+    const SOUND_KEY = 'wrr_sound_v1';
+    const LANG_KEY = 'wrr_lang_v1';
+    const DEFAULTS = [
+      { id: 'i-city', label: '📍 i-City · Seksyen 7', name: 'i-City · Seksyen 7 (Shah Alam)', lat: 3.065, lon: 101.484, preset: 'i-city' },
+      { id: 'subang-fed', label: '🛣️ Subang · Federal Hwy', name: 'Subang Jaya · Federal Highway', lat: 3.073, lon: 101.588, preset: 'subang-fed' },
+      { id: 'klang-town', label: '🌊 Bandar Klang', name: 'Bandar Klang · Sg. Klang', lat: 3.043, lon: 101.445, preset: 'klang-town' },
+      { id: 'kl-sentral', label: '🏙️ KL Sentral', name: 'KL Sentral · Klang Valley', lat: 3.134, lon: 101.686, preset: 'kl-sentral' }
+    ];
+
+    let lang = localStorage.getItem(LANG_KEY) || 'zh';
+    let soundOn = localStorage.getItem(SOUND_KEY) !== '0';
+    let presets = (() => { try { const p = JSON.parse(localStorage.getItem(PRESETS_KEY) || 'null'); return Array.isArray(p) && p.length ? p : structuredClone(DEFAULTS); } catch { return structuredClone(DEFAULTS); } })();
+    let loc = (() => { try { return JSON.parse(localStorage.getItem(LOC_KEY) || 'null') || { preset: 'i-city' }; } catch { return { preset: 'i-city' }; } })();
+    let latestData = null;
+    let drill = false;
+    let ackedSig = '';
+    let snoozeUntil = 0;
+    let klaxonTimer = null;
+    let audioCtx = null;
+
+    function playTone() {
+      if (!soundOn) return;
+      try {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) return;
+        if (!audioCtx) audioCtx = new Ctx();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        const now = audioCtx.currentTime;
+        [0, 0.42].forEach((off) => {
+          const o1 = audioCtx.createOscillator(), o2 = audioCtx.createOscillator(), f = audioCtx.createBiquadFilter(), g = audioCtx.createGain();
+          o1.type = 'sawtooth'; o2.type = 'sine';
+          o1.frequency.setValueAtTime(192, now + off); o1.frequency.exponentialRampToValueAtTime(128, now + off + 0.34);
+          o2.frequency.setValueAtTime(96, now + off); o2.frequency.exponentialRampToValueAtTime(64, now + off + 0.34);
+          f.type = 'lowpass'; f.frequency.setValueAtTime(420, now + off);
+          g.gain.setValueAtTime(0.001, now + off); g.gain.exponentialRampToValueAtTime(0.14, now + off + 0.04); g.gain.exponentialRampToValueAtTime(0.001, now + off + 0.36);
+          o1.connect(f); o2.connect(f); f.connect(g); g.connect(audioCtx.destination);
+          o1.start(now + off); o2.start(now + off); o1.stop(now + off + 0.38); o2.stop(now + off + 0.38);
+        });
+      } catch {}
+    }
+
+    function applyI18n() {
+      const en = lang === 'en';
+      document.getElementById('brandTitle').textContent = en ? '🌊 Weather & River Radar' : '🌊 天气与河道实时雷达';
+      document.getElementById('langBtn').textContent = en ? '中文' : 'EN';
+      document.getElementById('customInput').placeholder = en ? 'Custom place or lat,lon (e.g. Bangsar South / 3.065, 101.484)...' : '输入自定义地点或经纬度 (如：Bangsar South / 3.065, 101.484)...';
+      document.getElementById('setLocBtn').textContent = en ? '📍 Set Location' : '📍 切换地点';
+      document.getElementById('refreshBtn').textContent = en ? '🔄 Refresh' : '🔄 立即刷新';
+      document.getElementById('drillBtn').textContent = en ? '🚨 Red Alert Drill' : '🚨 舰桥红警演习测试';
+      document.getElementById('ackBtn').textContent = en ? '✅ Acknowledge' : '✅ 已收到（解除红警）';
+      document.getElementById('snoozeBtn').textContent = en ? '⏸ Snooze 30m' : '⏸ 暂缓 30m';
+      document.getElementById('soundBtn').textContent = soundOn ? (en ? '🔊 Tone: On' : '🔊 提示音: 开') : (en ? '🔇 Tone: Off' : '🔇 提示音: 关');
+      document.getElementById('addPresetBtn').textContent = en ? '+ Add' : '+ 添加';
+      document.getElementById('saveCurBtn').textContent = en ? '📌 Save Current' : '📌 收藏当前';
+      document.getElementById('resetPresetsBtn').textContent = en ? '↺ Reset' : '↺ 恢复默认';
+      document.getElementById('qrSummary').textContent = en ? '📱 Share / Scan QR (click to collapse)' : '📱 手机扫码打开（不用时点此收起）';
+      document.getElementById('qrDesc').textContent = en ? 'Share this URL or QR with teammates:' : '把此链接或二维码分享给同事即可在手机打开：';
+      document.getElementById('copyBtn').textContent = en ? '📋 Copy' : '📋 复制链接';
+    }
+
+    function renderPresets() {
+      const en = lang === 'en';
+      const edOpen = !document.getElementById('presetsEditor').hidden;
+      document.getElementById('presetsRow').innerHTML = presets.map((p) => {
+        const active = p.preset && !loc.name ? loc.preset === p.preset : (loc.name === p.name && Math.abs((loc.lat || 0) - p.lat) < 0.005);
+        return `<button type="button" class="preset-btn ${active ? 'active' : ''}" data-pid="${p.id}">${p.label}</button>`;
+      }).join('') + `<button type="button" class="manage-btn ${edOpen ? 'active' : ''}" id="manageBtn">${en ? '⚙️ Edit Presets' : '⚙️ 管理常用地点'}</button>`;
+
+      document.getElementById('editList').innerHTML = presets.map((p, i) => `
+        <div class="row" data-idx="${i}">
+          <input type="text" data-f="label" value="${p.label}" style="max-width:180px;" />
+          <input type="text" data-f="name" value="${p.name}" />
+          <input type="text" data-f="coords" value="${Number(p.lat).toFixed(4)}, ${Number(p.lon).toFixed(4)}" style="max-width:140px;font-family:monospace;" />
+          <button type="button" data-save="${i}">✓</button>
+          <button type="button" data-del="${i}">✕</button>
+        </div>
+      `).join('');
+    }
+
+    function renderData() {
+      const en = lang === 'en';
+      const d = latestData;
+      if (!d) return;
+      const lvl = drill ? 'RED_ALERT' : d.alertLevel;
+      const sig = `${lvl}:${(d.triggers || []).join('|')}`;
+      const snoozed = Date.now() < snoozeUntil && !drill;
+      const isRed = drill || (lvl === 'RED_ALERT' && ackedSig !== sig && !snoozed);
+
+      document.body.classList.toggle('red-alert-bridge', isRed);
+      document.getElementById('ackBtn').hidden = !isRed;
+      document.getElementById('snoozeBtn').hidden = !isRed;
+
+      if (isRed && !klaxonTimer) {
+        playTone();
+        klaxonTimer = setInterval(playTone, 4200);
+      } else if (!isRed && klaxonTimer) {
+        clearInterval(klaxonTimer);
+        klaxonTimer = null;
+      }
+
+      const pill = document.getElementById('statusPill');
+      pill.className = 'pill ' + (isRed ? 'red' : (lvl === 'WARNING' ? 'warning' : (lvl === 'ALERT' ? 'alert' : '')));
+      pill.textContent = isRed ? '🚨 DANGER' : (lvl === 'WARNING' ? (en ? '🟠 WARN' : '🟠 橘色预警') : (lvl === 'ALERT' ? (en ? '🟡 ALERT' : '🟡 黄色警戒') : (en ? '🟢 NORMAL' : '🟢 正常')));
+
+      const sBox = document.getElementById('summaryBox');
+      sBox.className = 'summary-box ' + (isRed ? 'red' : (lvl === 'WARNING' ? 'warning' : (lvl === 'ALERT' ? 'alert' : '')));
+      const rainMeta = d.rain ? (en ? ` · Rain ${d.rain.currentMm}mm/h (3h Peak ${d.rain.next3hPeakMm}mm/h)` : ` · 当前降雨 ${d.rain.currentMm}mm/h (3h峰值 ${d.rain.next3hPeakMm}mm/h)`) : '';
+      sBox.textContent = (drill ? (en ? '🚨 RED ALERT DRILL: Simulated Star Trek Bridge Red Alert' : '🚨 舰桥红警演习测试：模拟强降雨与河道危机') : (en ? d.headlineEn : d.headlineZh)) + rainMeta;
+
+      document.getElementById('rainGrid').innerHTML = (d.rainGauges || []).map((g) => `
+        <div class="rain-chip ${g.hourlyMm > 0 ? 'has-rain' : ''}">
+          <div class="st-head"><span>🌧️ ${g.name}</span><span class="st-val" style="color:#38bdf8">${Number(g.hourlyMm || 0).toFixed(1)}mm/h</span></div>
+          <div class="st-meta">${en ? `Today ${Number(g.dailyMm || 0).toFixed(1)}mm` : `今日 ${Number(g.dailyMm || 0).toFixed(1)}mm`} · ${g.distanceKm} km</div>
+        </div>
+      `).join('');
+
+      document.getElementById('stationsGrid').innerHTML = (d.stations || []).map((s) => `
+        <div class="st-card sev-${s.severity}">
+          <div class="st-head"><span>${s.name}</span><span class="st-val">${s.isOffline ? 'OFF' : s.level.toFixed(2) + 'm'}</span></div>
+          <div class="st-meta">${s.district} · ${s.mainBasin}${s.riseM > 0 ? ` · ▲ +${s.riseM}m` : ''}</div>
+          <div class="st-meta">Alert ${s.alert ?? '--'}m · Warn ${s.warning ?? '--'}m · Danger ${s.danger ?? '--'}m · ${s.updatedAt || ''}</div>
+        </div>
+      `).join('');
+
+      const share = window.location.origin.includes('localhost') && d.lanUrls?.[0] ? d.lanUrls[0] : window.location.href;
+      document.getElementById('shareUrl').textContent = share;
+      document.getElementById('qrImg').src = `https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodeURIComponent(share)}`;
+      renderPresets();
+    }
+
+    async function refresh(force = false) {
+      const qs = new URLSearchParams();
+      if (loc.name) { qs.set('name', loc.name); if (loc.lat != null) { qs.set('lat', loc.lat); qs.set('lon', loc.lon); } }
+      else qs.set('preset', loc.preset || 'i-city');
+      if (force) qs.set('refresh', '1');
+      const d = await (await fetch('/api/flood/status?' + qs.toString())).json();
+      if (d?.ok) { latestData = d; renderData(); }
+    }
+
+    async function resolvePlace(raw) {
+      const m = raw.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+      if (m) return { name: raw, lat: Number(m[1]), lon: Number(m[2]) };
+      const g = await (await fetch('/api/flood/geocode?q=' + encodeURIComponent(raw))).json();
+      return g?.results?.[0] || null;
+    }
+
+    document.getElementById('presetsRow').addEventListener('click', (e) => {
+      if (e.target.closest('#manageBtn')) {
+        const ed = document.getElementById('presetsEditor');
+        ed.hidden = !ed.hidden;
+        renderPresets();
+        return;
+      }
+      const b = e.target.closest('[data-pid]');
+      if (!b) return;
+      const p = presets.find((x) => x.id === b.dataset.pid);
+      if (!p) return;
+      loc = p.preset ? { preset: p.preset } : { name: p.name, lat: p.lat, lon: p.lon };
+      localStorage.setItem(LOC_KEY, JSON.stringify(loc));
+      ackedSig = ''; refresh(true);
+    });
+
+    document.getElementById('editList').addEventListener('click', async (e) => {
+      const del = e.target.closest('[data-del]');
+      if (del && presets.length > 1) {
+        presets.splice(Number(del.dataset.del), 1);
+        localStorage.setItem(PRESETS_KEY, JSON.stringify(presets));
+        renderPresets(); return;
+      }
+      const save = e.target.closest('[data-save]');
+      if (save) {
+        const i = Number(save.dataset.save), row = save.closest('.row'), p = presets[i];
+        const lbl = row.querySelector('[data-f="label"]').value.trim();
+        const nm = row.querySelector('[data-f="name"]').value.trim();
+        const crd = row.querySelector('[data-f="coords"]').value.trim();
+        const oldC = `${Number(p.lat).toFixed(4)}, ${Number(p.lon).toFixed(4)}`;
+        let res = null;
+        if (crd !== oldC) res = await resolvePlace(crd);
+        else if (nm !== p.name) res = await resolvePlace(nm);
+        if (res) { p.name = nm || res.name; p.lat = res.lat; p.lon = res.lon; delete p.preset; }
+        if (lbl) p.label = lbl;
+        localStorage.setItem(PRESETS_KEY, JSON.stringify(presets));
+        loc = p.preset ? { preset: p.preset } : { name: p.name, lat: p.lat, lon: p.lon };
+        localStorage.setItem(LOC_KEY, JSON.stringify(loc));
+        refresh(true);
+      }
+    });
+
+    document.getElementById('addPresetBtn').addEventListener('click', async () => {
+      const lbl = document.getElementById('newLbl').value.trim(), q = document.getElementById('newQ').value.trim();
+      if (!q) return;
+      const r = await resolvePlace(q);
+      if (!r) return alert('Location not found');
+      presets.push({ id: 'fp_' + Date.now(), label: lbl || '📍 ' + r.name.split(',')[0], name: r.name, lat: r.lat, lon: r.lon });
+      localStorage.setItem(PRESETS_KEY, JSON.stringify(presets));
+      document.getElementById('newLbl').value = ''; document.getElementById('newQ').value = '';
+      renderPresets();
+    });
+    document.getElementById('saveCurBtn').addEventListener('click', () => {
+      if (!latestData?.location) return;
+      const c = latestData.location;
+      presets.push({ id: 'fp_' + Date.now(), label: '📍 ' + c.name.split('·')[0].split(',')[0].trim(), name: c.name, lat: c.lat, lon: c.lon });
+      localStorage.setItem(PRESETS_KEY, JSON.stringify(presets)); renderPresets();
+    });
+    document.getElementById('resetPresetsBtn').addEventListener('click', () => {
+      presets = structuredClone(DEFAULTS);
+      localStorage.setItem(PRESETS_KEY, JSON.stringify(presets));
+      loc = { preset: 'i-city' }; localStorage.setItem(LOC_KEY, JSON.stringify(loc));
+      refresh(true);
+    });
+
+    const runCustom = async () => {
+      const raw = document.getElementById('customInput').value.trim();
+      if (!raw) return;
+      const r = await resolvePlace(raw);
+      if (!r) return alert('Location not found');
+      loc = { name: r.name, lat: r.lat, lon: r.lon };
+      localStorage.setItem(LOC_KEY, JSON.stringify(loc));
+      ackedSig = ''; refresh(true);
+    };
+    document.getElementById('setLocBtn').addEventListener('click', runCustom);
+    document.getElementById('customInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') runCustom(); });
+    document.getElementById('refreshBtn').addEventListener('click', () => refresh(true));
+    document.getElementById('drillBtn').addEventListener('click', () => { drill = true; renderData(); });
+    document.getElementById('ackBtn').addEventListener('click', () => { drill = false; if (latestData) ackedSig = `${latestData.alertLevel}:${(latestData.triggers || []).join('|')}`; renderData(); });
+    document.getElementById('snoozeBtn').addEventListener('click', () => { drill = false; snoozeUntil = Date.now() + 1800000; renderData(); });
+    document.getElementById('soundBtn').addEventListener('click', () => { soundOn = !soundOn; localStorage.setItem(SOUND_KEY, soundOn ? '1' : '0'); if (soundOn) playTone(); applyI18n(); });
+    document.getElementById('langBtn').addEventListener('click', () => { lang = lang === 'zh' ? 'en' : 'zh'; localStorage.setItem(LANG_KEY, lang); applyI18n(); renderData(); });
+    document.getElementById('copyBtn').addEventListener('click', () => navigator.clipboard.writeText(document.getElementById('shareUrl').textContent));
+
+    applyI18n();
+    renderPresets();
+    refresh(false);
+    setInterval(() => refresh(false), 180000);
+  </script>
+</body>
+</html>

@@ -1,0 +1,525 @@
+import os from 'node:os';
+
+export const FLOOD_PRESETS = {
+  'i-city': {
+    id: 'i-city',
+    name: 'i-City · Seksyen 7 (Shah Alam)',
+    lat: 3.065,
+    lon: 101.484,
+    highways: ['Federal Highway', 'NKVE'],
+    waters: ['Klang River (Sg. Klang)', 'Seksyen 7 Lake Garden', 'Shah Alam Lake Garden (West)'],
+    stationKeywords: ['bandar klang', 'sri muda', 'rasau', 'renggam', 'ttdi jaya', 'puchong drop', 'usj 1', 'sungai klang', 'sg. klang', 'kg. lombong', 'damansara']
+  },
+  'subang-fed': {
+    id: 'subang-fed',
+    name: 'Subang Jaya · Federal Highway',
+    lat: 3.073,
+    lon: 101.588,
+    highways: ['Federal Highway', 'LDP', 'KESAS'],
+    waters: ['Sg. Damansara', 'Sg. Klang (USJ 1)', 'Subang Ria'],
+    stationKeywords: ['usj 1', 'ttdi jaya', 'taman mayang', 'kg. melayu subang', 'damansara', 'puchong drop']
+  },
+  'klang-town': {
+    id: 'klang-town',
+    name: 'Bandar Klang · Sg. Klang',
+    lat: 3.043,
+    lon: 101.445,
+    highways: ['Federal Highway', 'Shapadu', 'KESAS'],
+    waters: ['Sg. Klang (Bandar Klang)', 'Sg. Rasau', 'Muara Klang'],
+    stationKeywords: ['bandar klang', 'muara klang', 'rasau', 'tugu keris', 'pekan meru', 'sri muda']
+  },
+  'kl-sentral': {
+    id: 'kl-sentral',
+    name: 'KL Sentral · Klang Valley',
+    lat: 3.134,
+    lon: 101.686,
+    highways: ['Federal Highway', 'NPE', 'AKLEH'],
+    waters: ['Sg. Klang', 'Sg. Gombak', 'Sg. Batu'],
+    stationKeywords: ['jalan 222', 'batu caves', 'gombak', 'ampang', 'seri kembangan', 'kg. gandhi']
+  }
+};
+
+const CACHE_TTL_MS = 180 * 1000; // 3 minutes
+const RAIN_LIST_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const statusCache = new Map();
+const levelHistory = new Map(); // stationKey -> [{ ts, level }]
+let rainStationCatalog = { fetchedAt: 0, list: [] };
+
+function haversineKm(lat1, lon1, lat2, lon2) {
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function mapWeatherCode(code, currentMm = 0) {
+  const c = Number(code || 0);
+  if (c >= 95 && currentMm >= 0.5) return { condition: 'storm', descZh: '雷雨', descEn: 'Storm' };
+  if (currentMm >= 0.5 || c >= 61 || (c >= 80 && c <= 82)) return { condition: 'rain', descZh: '阵雨', descEn: 'Rain' };
+  if (c <= 1) return { condition: 'clear', descZh: '晴朗', descEn: 'Clear' };
+  return { condition: 'cloudy', descZh: '多云', descEn: 'Cloudy' };
+}
+
+function parseFloatSafe(val) {
+  const n = Number.parseFloat(String(val ?? '').replace(/,/g, '').trim());
+  return Number.isFinite(n) ? n : null;
+}
+
+function decodeHtml(str = '') {
+  return String(str)
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#039;/g, "'")
+    .trim();
+}
+
+function resolveJpsStateCode(locName = '', lat = null, lon = null) {
+  const s = String(locName || '').toLowerCase();
+  if (/johor|pontian|kulai|jb|johor bahru|batu pahat|muar|kluang|segamat|kota tinggi|mersing/.test(s)) return 'JHR';
+  if (/kuala lumpur|bangsar|cheras|kepong|setapak|bukit jalil|mont kiara/.test(s)) return 'WPKL';
+  if (/putrajaya/.test(s)) return 'WLH';
+  if (/penang|pulau pinang|butterworth|georgetown|bayan lepas/.test(s)) return 'PNG';
+  if (/perak|ipoh|taiping|teluk intan/.test(s)) return 'PRK';
+  if (/melaka|malacca/.test(s)) return 'MLK';
+  if (/negeri sembilan|seremban|nilai|port dickson/.test(s)) return 'NSN';
+  if (/pahang|kuantan|temerloh|bentong|cameron/.test(s)) return 'PHG';
+  if (/terengganu|kuala terengganu|kemaman|dungun/.test(s)) return 'TRG';
+  if (/kelantan|kota bharu|pasir mas/.test(s)) return 'KTN';
+  if (/kedah|alor setar|sungai petani|langkawi|kulim/.test(s)) return 'KDH';
+  if (/perlis|kangar/.test(s)) return 'PLS';
+  if (/sabah|kota kinabalu|sandakan|tawau/.test(s)) return 'SBH';
+  if (/sarawak|kuching|miri|sibu|bintulu/.test(s)) return 'SRW';
+  if (/selangor|shah alam|klang|petaling|subang|puchong|kajang|setia alam|i-city|rawang|sepang/.test(s)) return 'SEL';
+  if (Number.isFinite(Number(lat)) && Number(lat) < 2.4 && Number(lon) > 102.4 && Number(lon) < 104.5) return 'JHR';
+  return 'SEL';
+}
+
+async function fetchJpsStationsByState(stateCode = 'SEL') {
+  const safeState = encodeURIComponent(stateCode || 'SEL');
+  const url = `https://publicinfobanjir.water.gov.my/index.php/aras-air/data-paras-air/aras-air-data/?state=${safeState}&district=ALL&station=ALL`;
+  const resp = await fetch(url, {
+    headers: { 'User-Agent': 'CY-Wong-HQ-FloodRadar/1.0' },
+    signal: AbortSignal.timeout(9500)
+  });
+  if (!resp.ok) throw new Error(`JPS HTTP ${resp.status}`);
+  const html = await resp.text();
+  const trs = [...html.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)];
+  const stations = [];
+  const now = Date.now();
+
+  for (const tr of trs) {
+    const cells = [...tr[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)].map((m) =>
+      decodeHtml(m[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '))
+    );
+    if (cells.length < 12) continue;
+    const stationId = cells[1] || '';
+    const name = cells[2] || '';
+    const district = cells[3] || '';
+    const mainBasin = cells[4] || '';
+    const subBasin = cells[5] || '';
+    const updatedAt = cells[6] || '';
+    const level = parseFloatSafe(cells[7]);
+    const normal = parseFloatSafe(cells[8]);
+    const alert = parseFloatSafe(cells[9]);
+    const warning = parseFloatSafe(cells[10]);
+    const danger = parseFloatSafe(cells[11]);
+    if (!name || level === null) continue;
+
+    // Detect offline sensor readings (e.g. 0.00 when normal >= 1.0)
+    const isOffline = level === 0 && normal !== null && normal >= 1.0;
+
+    let severity = 'NORMAL';
+    if (!isOffline) {
+      if (danger !== null && level >= danger) severity = 'DANGER';
+      else if (warning !== null && level >= warning) severity = 'WARNING';
+      else if (alert !== null && level >= alert) severity = 'ALERT';
+    }
+
+    const validId = stationId && !/^(no\s*data|-+|0+)$/i.test(stationId.trim()) ? stationId.trim() : '';
+    const histKey = `${stateCode}:${validId}:${name}:${district}`.toLowerCase();
+    const hist = levelHistory.get(histKey) || [];
+    if (!isOffline) {
+      const last = hist[hist.length - 1];
+      if (!last || now - last.ts >= 60000 || Math.abs(last.level - level) >= 0.01) {
+        hist.push({ ts: now, level });
+      }
+      const cutoff = now - 45 * 60 * 1000;
+      while (hist.length > 1 && hist[0].ts < cutoff) hist.shift();
+      levelHistory.set(histKey, hist);
+    }
+
+    const baseline = hist[0];
+    const riseM = !isOffline && baseline ? Number((level - baseline.level).toFixed(2)) : 0;
+
+    stations.push({
+      stationId,
+      name,
+      district,
+      mainBasin,
+      subBasin,
+      updatedAt,
+      level,
+      normal,
+      alert,
+      warning,
+      danger,
+      isOffline,
+      severity,
+      riseM
+    });
+  }
+  return stations;
+}
+
+async function fetchMetWarnings(areaTokens = ['selangor', 'petaling', 'klang', 'shah alam']) {
+  try {
+    const resp = await fetch('https://api.data.gov.my/weather/warning/', {
+      signal: AbortSignal.timeout(6500)
+    });
+    if (!resp.ok) return [];
+    const data = await resp.json();
+    if (!Array.isArray(data)) return [];
+    const now = Date.now();
+    return data
+      .filter((w) => {
+        const validTo = w.valid_to ? new Date(w.valid_to).getTime() : now + 3600000;
+        if (Number.isFinite(validTo) && validTo < now - 1800000) return false;
+        const title = `${w.warning_issue?.title_en || ''} ${w.warning_issue?.title_bm || ''}`.toLowerCase();
+        // Exclude maritime/sea wind warnings that aren't inland flood/rain threats
+        if (/rough seas|laut bergelora|shipping|perkapalan/i.test(title)) return false;
+        const blob = JSON.stringify(w).toLowerCase();
+        return areaTokens.some((tk) => blob.includes(tk));
+      })
+      .map((w) => ({
+        titleEn: w.warning_issue?.title_en || 'Weather Warning',
+        titleBm: w.warning_issue?.title_bm || '',
+        issued: w.warning_issue?.issued || '',
+        validFrom: w.valid_from || '',
+        validTo: w.valid_to || '',
+        textEn: w.text_en || '',
+        textBm: w.text_bm || ''
+      }));
+  } catch {
+    return [];
+  }
+}
+
+async function fetchLocalRain(lat, lon) {
+  try {
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(lat)}&longitude=${encodeURIComponent(lon)}&current=precipitation,rain,weather_code,temperature_2m&hourly=precipitation&forecast_days=1&timezone=Asia%2FKuala_Lumpur`;
+    const resp = await fetch(url, { signal: AbortSignal.timeout(6500) });
+    if (!resp.ok) return null;
+    const data = await resp.json();
+    const currentPrecip = Number(data?.current?.precipitation ?? 0);
+    const currentRain = Number(data?.current?.rain ?? currentPrecip);
+    const tempC = data?.current?.temperature_2m ?? null;
+    const weatherCode = Number(data?.current?.weather_code ?? 0);
+    const times = Array.isArray(data?.hourly?.time) ? data.hourly.time : [];
+    const hourlyPrecip = Array.isArray(data?.hourly?.precipitation) ? data.hourly.precipitation : [];
+
+    const nowHourIdx = Math.max(0, Math.min(23, new Date().getHours()));
+    const next3hMax = Math.max(
+      currentRain,
+      ...hourlyPrecip.slice(nowHourIdx, nowHourIdx + 3).map((v) => Number(v || 0))
+    );
+
+    const wMeta = mapWeatherCode(weatherCode, currentRain);
+    return {
+      currentMm: Number(currentRain.toFixed(1)),
+      next3hPeakMm: Number(next3hMax.toFixed(1)),
+      tempC: tempC !== null ? Math.round(tempC) : null,
+      weatherCode,
+      condition: wMeta.condition,
+      descZh: wMeta.descZh,
+      descEn: wMeta.descEn,
+      updatedAt: data?.current?.time || new Date().toISOString()
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchNearbyPhysicalRainGauges(lat, lon) {
+  try {
+    if (!rainStationCatalog.list.length || Date.now() - rainStationCatalog.fetchedAt > RAIN_LIST_TTL_MS) {
+      const resp = await fetch('https://infobanjirjps.selangor.gov.my/JPSAPI/api/StationRainfalls', {
+        signal: AbortSignal.timeout(7000)
+      });
+      if (resp.ok) {
+        const list = await resp.json();
+        if (Array.isArray(list)) {
+          rainStationCatalog = { fetchedAt: Date.now(), list };
+        }
+      }
+    }
+    const candidates = rainStationCatalog.list
+      .filter((s) => s && s.stationStatus === 1 && Number.isFinite(Number(s.latitude)) && Number.isFinite(Number(s.longitude)))
+      .map((s) => ({
+        ...s,
+        distanceKm: Number(haversineKm(lat, lon, Number(s.latitude), Number(s.longitude)).toFixed(1))
+      }))
+      .filter((s) => s.distanceKm <= 35)
+      .sort((a, b) => a.distanceKm - b.distanceKm)
+      .slice(0, 4);
+
+    if (candidates.length === 0) return [];
+
+    const details = await Promise.allSettled(
+      candidates.map(async (c) => {
+        const dResp = await fetch(`https://infobanjirjps.selangor.gov.my/JPSAPI/api/StationRainfalls/${c.stationId}`, {
+          signal: AbortSignal.timeout(6000)
+        });
+        if (!dResp.ok) return null;
+        const d = await dResp.json();
+        return {
+          stationId: c.stationId,
+          name: d.stationName || c.stationName,
+          district: c.districtName || '',
+          basin: c.mainRiverBasin || '',
+          distanceKm: c.distanceKm,
+          hourlyMm: Number(d.hourlyRainfall ?? 0),
+          threeHourMm: Number(d.threeHoursRainfall ?? 0),
+          dailyMm: Number(d.dailyRainfall ?? 0),
+          updatedAt: d.statusLastUpdate || ''
+        };
+      })
+    );
+    return details
+      .filter((r) => r.status === 'fulfilled' && r.value)
+      .map((r) => r.value);
+  } catch {
+    return [];
+  }
+}
+
+function rankStationsForLocation(stations, keywords = [], allowFallbackToState = false) {
+  const kwList = keywords.map((k) => String(k || '').toLowerCase()).filter(Boolean);
+  const matchedScored = [];
+  const allScored = [];
+  for (const st of stations) {
+    const hay = `${st.name} ${st.district} ${st.mainBasin} ${st.subBasin}`.toLowerCase();
+    let kwScore = 0;
+    kwList.forEach((kw, idx) => {
+      if (hay.includes(kw)) kwScore += 30 - Math.min(20, idx * 2);
+    });
+    let score = kwScore;
+    if (st.mainBasin.toLowerCase().includes('sungai klang')) score += 12;
+    if (!st.isOffline) score += 8;
+    if (st.severity === 'DANGER') score += 500;
+    else if (st.severity === 'WARNING') score += 300;
+    else if (st.severity === 'ALERT') score += 150;
+    else if (st.riseM >= 0.15) score += 80;
+
+    if (kwScore > 0) matchedScored.push({ st, score });
+    else allScored.push({ st, score });
+  }
+
+  if (matchedScored.length > 0) {
+    matchedScored.sort((a, b) => b.score - a.score);
+    return matchedScored.slice(0, 8).map((x) => x.st);
+  }
+  if (allowFallbackToState) {
+    allScored.sort((a, b) => b.score - a.score);
+    return allScored.slice(0, 8).map((x) => x.st);
+  }
+  return [];
+}
+
+export function getLocalLanUrls(port = 3080) {
+  const urls = [];
+  try {
+    const nets = os.networkInterfaces();
+    for (const ifaces of Object.values(nets)) {
+      for (const info of ifaces || []) {
+        if (info.family === 'IPv4' && !info.internal) {
+          urls.push(`http://${info.address}:${port}/flood.html`);
+        }
+      }
+    }
+  } catch {}
+  return urls.length > 0 ? urls : [`http://localhost:${port}/flood.html`];
+}
+
+export async function geocodeFloodLocation(query) {
+  const q = String(query || '').trim();
+  if (!q) return [];
+  // 1. Try OpenStreetMap Nominatim scoped to Malaysia first (knows Bangsar South, i-City, Setia Alam, etc.)
+  try {
+    const nomUrl = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(q)}&countrycodes=my&limit=5`;
+    const nomResp = await fetch(nomUrl, {
+      headers: { 'User-Agent': 'CY-Wong-HQ-FloodRadar/1.0' },
+      signal: AbortSignal.timeout(5500)
+    });
+    if (nomResp.ok) {
+      const nomData = await nomResp.json();
+      if (Array.isArray(nomData) && nomData.length > 0) {
+        return nomData.map((r) => ({
+          name: String(r.display_name || q).split(',').slice(0, 3).join(',').trim(),
+          lat: Number(r.lat),
+          lon: Number(r.lon)
+        }));
+      }
+    }
+  } catch {}
+
+  // 2. Fallback to Open-Meteo global geocoding
+  const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=5&language=en&format=json`;
+  const resp = await fetch(url, { signal: AbortSignal.timeout(6500) });
+  if (!resp.ok) return [];
+  const data = await resp.json();
+  return (data?.results || []).map((r) => ({
+    name: [r.name, r.admin1, r.country_code].filter(Boolean).join(', '),
+    lat: Number(r.latitude),
+    lon: Number(r.longitude)
+  }));
+}
+
+export async function getFloodStatus(options = {}) {
+  const { preset = 'i-city', name, lat, lon, force = false, port = 3080 } = options;
+  const presetObj = FLOOD_PRESETS[preset] || FLOOD_PRESETS['i-city'];
+  const STATE_NAMES = new Set(['johor', 'selangor', 'kuala lumpur', 'penang', 'pulau pinang', 'perak', 'melaka', 'negeri sembilan', 'pahang', 'terengganu', 'kelantan', 'kedah', 'perlis', 'sabah', 'sarawak', 'putrajaya', 'malaysia']);
+  const customTokens = String(name || '')
+    .split(/[·,]+/)
+    .map((x) => x.trim().toLowerCase())
+    .filter((x) => x.length >= 2);
+  const specificTokens = customTokens.filter((t) => !STATE_NAMES.has(t));
+  const resolvedLat = Number.isFinite(Number(lat)) ? Number(lat) : presetObj.lat;
+  const resolvedLon = Number.isFinite(Number(lon)) ? Number(lon) : presetObj.lon;
+  const stateCode = name ? resolveJpsStateCode(name, resolvedLat, resolvedLon) : 'SEL';
+  const isKlZone = stateCode === 'WPKL' || (Number.isFinite(Number(lon)) && Number(lon) >= 101.62 && stateCode === 'SEL');
+
+  const loc = {
+    id: name ? 'custom' : presetObj.id,
+    name: name ? String(name).trim() : presetObj.name,
+    stateCode,
+    lat: resolvedLat,
+    lon: resolvedLon,
+    highways: name ? [] : presetObj.highways,
+    waters: name ? [String(name).trim()] : presetObj.waters,
+    stationKeywords: name
+      ? (stateCode !== 'SEL' && stateCode !== 'WPKL'
+        ? (specificTokens.length > 0 ? specificTokens : customTokens)
+        : (isKlZone
+          ? [...specificTokens, 'jalan 222', 'kg. gandhi', 'penchala', 'seri kembangan', 'batu caves', 'gombak', 'puchong drop', 'usj 1']
+          : [...specificTokens, 'shah alam', 'petaling', 'damansara', 'ttdi jaya', 'usj 1', 'puchong drop', 'bandar klang', 'sri muda']))
+      : presetObj.stationKeywords
+  };
+
+  const cacheKey = `${loc.id}:${loc.stateCode}:${loc.lat.toFixed(3)},${loc.lon.toFixed(3)}`;
+  const cached = statusCache.get(cacheKey);
+  if (!force && cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
+    return { ...cached.payload, fromCache: true };
+  }
+
+  const areaTokens = name
+    ? (customTokens.length > 0 ? customTokens : [loc.name.toLowerCase()])
+    : ['selangor', 'petaling', 'klang', 'shah alam'];
+  const [jpsRes, metRes, rainRes, gaugeRes] = await Promise.allSettled([
+    fetchJpsStationsByState(stateCode === 'WPKL' ? 'SEL' : stateCode),
+    fetchMetWarnings(areaTokens),
+    fetchLocalRain(loc.lat, loc.lon),
+    stateCode === 'SEL' || stateCode === 'WPKL' ? fetchNearbyPhysicalRainGauges(loc.lat, loc.lon) : Promise.resolve([])
+  ]);
+
+  const allStations = jpsRes.status === 'fulfilled' ? jpsRes.value : [];
+  const jpsError = jpsRes.status === 'rejected' ? jpsRes.reason?.message : null;
+  const stations = rankStationsForLocation(allStations, loc.stationKeywords, Boolean(name));
+  const warnings = metRes.status === 'fulfilled' ? metRes.value : [];
+  const rain = rainRes.status === 'fulfilled' ? rainRes.value : null;
+  const rainGauges = gaugeRes.status === 'fulfilled' ? gaugeRes.value : [];
+
+  const dangerStations = stations.filter((s) => !s.isOffline && s.severity === 'DANGER');
+  const warningStations = stations.filter((s) => !s.isOffline && s.severity === 'WARNING');
+  const alertStations = stations.filter((s) => !s.isOffline && s.severity === 'ALERT');
+
+  const curRain = rain?.currentMm ?? 0;
+  const peakRain = rain?.next3hPeakMm ?? 0;
+  const maxGauge1h = rainGauges.reduce((mx, g) => Math.max(mx, Number(g.hourlyMm || 0)), 0);
+  const maxGauge3h = rainGauges.reduce((mx, g) => Math.max(mx, Number(g.threeHourMm || 0)), 0);
+  const topGauge = rainGauges.find((g) => g.hourlyMm === maxGauge1h) || rainGauges[0] || null;
+  const hasStormWarning = warnings.some((w) => /thunderstorm|heavy rain|hujan lebat|ribut petir/i.test(`${w.titleEn} ${w.titleBm} ${w.textEn}`));
+
+  const hasDanger = dangerStations.length > 0;
+  const hasWarning = warningStations.length > 0;
+  const hasAlert = alertStations.length > 0;
+  const riverElevated = hasWarning || hasAlert;
+  const isExtremeRain = maxGauge1h >= 45 || curRain >= 45;
+  const isHeavyRain = maxGauge1h >= 20 || curRain >= 20;
+  const isModRain = maxGauge1h >= 10 || curRain >= 10;
+  const hasPeakRain = peakRain >= 15 || maxGauge3h >= 30;
+
+  let alertLevel = 'NORMAL';
+  const triggers = [];
+
+  const warnSignalCount = [riverElevated, isHeavyRain || maxGauge1h >= 25 || curRain >= 25, hasPeakRain, hasStormWarning].filter(Boolean).length;
+
+  if (hasDanger) {
+    alertLevel = 'RED_ALERT';
+    triggers.push(`${dangerStations[0].name} 达 DANGER (${dangerStations[0].level}m)`);
+  } else if (hasWarning && isHeavyRain) {
+    alertLevel = 'RED_ALERT';
+    triggers.push(`${warningStations[0].name} 达 WARNING (${warningStations[0].level}m) + 周边暴雨`);
+  } else if (isExtremeRain && (riverElevated || hasStormWarning)) {
+    alertLevel = 'RED_ALERT';
+    triggers.push(maxGauge1h >= 45
+      ? `极端暴雨 (${topGauge?.name || ''} 1h ${maxGauge1h}mm) + ${riverElevated ? '河道警戒' : 'MET 雷暴'}`
+      : `极端暴雨 (${curRain}mm/h) + ${riverElevated ? '河道警戒' : 'MET 雷暴'}`);
+  } else if (warnSignalCount >= 2 && (riverElevated || isHeavyRain || maxGauge1h >= 25 || curRain >= 25)) {
+    alertLevel = 'WARNING';
+    if (hasWarning) triggers.push(`${warningStations[0].name} 达 WARNING (${warningStations[0].level}m)`);
+    else if (hasAlert) triggers.push(`${alertStations[0].name} 达 ALERT (${alertStations[0].level}m)`);
+    if (isHeavyRain) triggers.push(maxGauge1h >= 20 ? `物理雨量筒 ${topGauge?.name || ''} 1h ${maxGauge1h}mm` : `当前暴雨 ${curRain}mm/h`);
+    if (hasPeakRain) triggers.push(`未来/3h 强降雨峰值 ${Math.max(peakRain, maxGauge3h)}mm`);
+    if (hasStormWarning) triggers.push(`MET 官方雷暴警报`);
+  } else if (riverElevated || isModRain || hasPeakRain || hasStormWarning) {
+    alertLevel = 'ALERT';
+    if (hasWarning) triggers.push(`${warningStations[0].name} 达 WARNING (${warningStations[0].level}m，暂无伴随暴雨)`);
+    else if (hasAlert) triggers.push(`${alertStations[0].name} 达 ALERT (${alertStations[0].level}m)`);
+    if (isModRain) triggers.push(maxGauge1h >= 10 ? `物理雨量筒 ${topGauge?.name || ''} 1h ${maxGauge1h}mm` : `当前降雨 ${curRain}mm/h`);
+    else if (hasPeakRain) triggers.push(`未来 3h 降雨峰值 ${peakRain}mm/h`);
+    if (hasStormWarning) triggers.push(`MET 官方雷暴警报生效中`);
+  }
+
+  const topStation = stations.find((s) => !s.isOffline) || stations[0] || null;
+  const areaLabel = loc.name.split('·')[0].trim();
+  const headlineZh = alertLevel === 'RED_ALERT'
+    ? `🚨 红警 DANGER [${areaLabel}]：${triggers[0] || '河道达危险水位'}，请立即移车或避开低洼路段`
+    : alertLevel === 'WARNING'
+      ? `🟠 橘色预警 WARN [${areaLabel}]：${triggers.join(' · ')}，请准备移车与关注积水`
+      : alertLevel === 'ALERT'
+        ? `🟡 黄色警戒 ALERT [${areaLabel}]：${triggers.join(' · ')}，留意河水与排水变化`
+        : `🟢 一切正常 [${areaLabel}]：${topStation ? `${topStation.name} ${topStation.level}m` : '周边河道平稳'}${curRain > 0 ? ` · 当前微雨 ${curRain}mm/h` : ' · 无降雨'}`;
+
+  const headlineEn = alertLevel === 'RED_ALERT'
+    ? `🚨 RED ALERT / DANGER [${areaLabel}]: ${triggers[0] || 'Danger water level'} — move vehicles & avoid low lanes`
+    : alertLevel === 'WARNING'
+      ? `🟠 ORANGE WARN [${areaLabel}]: ${triggers.join(' · ')} — prepare to move vehicles`
+      : alertLevel === 'ALERT'
+        ? `🟡 YELLOW ALERT [${areaLabel}]: ${triggers.join(' · ')} — monitor river & drainage`
+        : `🟢 NORMAL [${areaLabel}]: ${topStation ? `${topStation.name} ${topStation.level}m` : 'Nearby rivers normal'}${curRain > 0 ? ` · Rain ${curRain}mm/h` : ' · Dry'}`;
+
+  const payload = {
+    ok: true,
+    checkedAt: new Date().toISOString(),
+    location: loc,
+    alertLevel,
+    triggers,
+    headlineZh,
+    headlineEn,
+    rain,
+    rainGauges,
+    warnings,
+    stations,
+    jpsError,
+    lanUrls: getLocalLanUrls(port)
+  };
+
+  statusCache.set(cacheKey, { fetchedAt: Date.now(), payload });
+  return payload;
+}

@@ -1,0 +1,17 @@
+{
+  "name": "weather-river-radar",
+  "version": "1.0.0",
+  "description": "Malaysia Weather & River Radar — Live JPS River Telemetry, Physical Rain Gauges, METMalaysia Warnings & Star Trek Red Alert",
+  "type": "module",
+  "main": "server.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}
