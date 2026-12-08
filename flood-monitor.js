@@ -595,11 +595,11 @@ export async function getFloodStatus(options = {}) {
 
   const redRule1 = hasDanger;
   const redRule2 = hasWarning && isHeavyRain;
-  const redRule3 = isExtremeRain && (riverElevated || hasStormWarning);
+  const redRule3 = isExtremeRain && riverElevated;
 
   const orangeRule1 = hasAlert && isHeavyRain;
   const orangeRule2 = hasWarning && (hasStormWarning || hasPeakRain || isModRain);
-  const orangeRule3 = isStrongRain && (hasStormWarning || hasPeakRain);
+  const orangeRule3 = false;
 
   if (redRule1) {
     alertLevel = 'RED_ALERT';
