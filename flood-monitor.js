@@ -590,6 +590,8 @@ export async function getFloodStatus(options = {}) {
 
   let alertLevel = 'NORMAL';
   const triggers = [];
+  const triggersEn = [];
+  const addTrigger = (zh, en) => { triggers.push(zh); triggersEn.push(en); };
 
   const redRule1 = hasDanger;
   const redRule2 = hasWarning && isHeavyRain;
@@ -601,29 +603,51 @@ export async function getFloodStatus(options = {}) {
 
   if (redRule1) {
     alertLevel = 'RED_ALERT';
-    triggers.push(`${dangerStations[0].name} 达 DANGER (${dangerStations[0].level}m)`);
+    addTrigger(
+      `${dangerStations[0].name} 达 DANGER (${dangerStations[0].level}m)`,
+      `${dangerStations[0].name} at DANGER (${dangerStations[0].level}m)`
+    );
   } else if (redRule2) {
     alertLevel = 'RED_ALERT';
-    triggers.push(`${warningStations[0].name} 达 WARNING (${warningStations[0].level}m) + 周边暴雨`);
+    addTrigger(
+      `${warningStations[0].name} 达 WARNING (${warningStations[0].level}m) + 周边暴雨`,
+      `${warningStations[0].name} at WARNING (${warningStations[0].level}m) + Heavy Rain`
+    );
   } else if (redRule3) {
     alertLevel = 'RED_ALERT';
-    triggers.push(maxGauge1h >= 45
-      ? `极端暴雨 (${topGauge?.name || ''} 1h ${maxGauge1h}mm) + ${riverElevated ? '河道警戒' : 'MET 雷暴'}`
-      : `极端暴雨 (${curRain}mm/h) + ${riverElevated ? '河道警戒' : 'MET 雷暴'}`);
+    addTrigger(
+      maxGauge1h >= 45
+        ? `极端暴雨 (${topGauge?.name || ''} 1h ${maxGauge1h}mm) + ${riverElevated ? '河道警戒' : 'MET 雷暴'}`
+        : `极端暴雨 (${curRain}mm/h) + ${riverElevated ? '河道警戒' : 'MET 雷暴'}`,
+      maxGauge1h >= 45
+        ? `Extreme Rain (${topGauge?.name || ''} 1h ${maxGauge1h}mm) + ${riverElevated ? 'River Alert' : 'MET Storm'}`
+        : `Extreme Rain (${curRain}mm/h) + ${riverElevated ? 'River Alert' : 'MET Storm'}`
+    );
   } else if (orangeRule1 || orangeRule2 || orangeRule3) {
     alertLevel = 'WARNING';
-    if (hasWarning) triggers.push(`${warningStations[0].name} 达 WARNING (${warningStations[0].level}m)`);
-    else if (hasAlert) triggers.push(`${alertStations[0].name} 达 ALERT (${alertStations[0].level}m)`);
-    if (isHeavyRain) triggers.push(maxGauge1h >= 20 ? `物理雨量筒 ${topGauge?.name || ''} 1h ${maxGauge1h}mm` : `当前暴雨 ${curRain}mm/h`);
-    if (hasPeakRain) triggers.push(`未来/3h 强降雨峰值 ${Math.max(peakRain, maxGauge3h)}mm`);
-    if (hasStormWarning) triggers.push(`MET 官方雷暴警报`);
+    if (hasWarning) addTrigger(`${warningStations[0].name} 达 WARNING (${warningStations[0].level}m)`, `${warningStations[0].name} at WARNING (${warningStations[0].level}m)`);
+    else if (hasAlert) addTrigger(`${alertStations[0].name} 达 ALERT (${alertStations[0].level}m)`, `${alertStations[0].name} at ALERT (${alertStations[0].level}m)`);
+    if (isHeavyRain) {
+      addTrigger(
+        maxGauge1h >= 20 ? `物理雨量筒 ${topGauge?.name || ''} 1h ${maxGauge1h}mm` : `当前暴雨 ${curRain}mm/h`,
+        maxGauge1h >= 20 ? `Rain Gauge ${topGauge?.name || ''} 1h ${maxGauge1h}mm` : `Heavy Rain ${curRain}mm/h`
+      );
+    }
+    if (hasPeakRain) addTrigger(`未来/3h 强降雨峰值 ${Math.max(peakRain, maxGauge3h)}mm`, `3h Peak Rain ${Math.max(peakRain, maxGauge3h)}mm`);
+    if (hasStormWarning) addTrigger(`MET 官方雷暴警报`, `MET Thunderstorm Warning`);
   } else if (riverElevated || isModRain || hasPeakRain || (hasStormWarning && hasAnyRealRain)) {
     alertLevel = 'ALERT';
-    if (hasWarning) triggers.push(`${warningStations[0].name} 达 WARNING (${warningStations[0].level}m，暂无伴随暴雨)`);
-    else if (hasAlert) triggers.push(`${alertStations[0].name} 达 ALERT (${alertStations[0].level}m)`);
-    if (isModRain) triggers.push(maxGauge1h >= 10 ? `物理雨量筒 ${topGauge?.name || ''} 1h ${maxGauge1h}mm` : `当前降雨 ${curRain}mm/h`);
-    else if (hasPeakRain) triggers.push(`未来 3h 降雨峰值 ${peakRain}mm/h`);
-    if (hasStormWarning) triggers.push(`MET 官方雷暴警报生效中`);
+    if (hasWarning) addTrigger(`${warningStations[0].name} 达 WARNING (${warningStations[0].level}m，暂无伴随暴雨)`, `${warningStations[0].name} at WARNING (${warningStations[0].level}m, no heavy rain)`);
+    else if (hasAlert) addTrigger(`${alertStations[0].name} 达 ALERT (${alertStations[0].level}m)`, `${alertStations[0].name} at ALERT (${alertStations[0].level}m)`);
+    if (isModRain) {
+      addTrigger(
+        maxGauge1h >= 10 ? `物理雨量筒 ${topGauge?.name || ''} 1h ${maxGauge1h}mm` : `当前降雨 ${curRain}mm/h`,
+        maxGauge1h >= 10 ? `Rain Gauge ${topGauge?.name || ''} 1h ${maxGauge1h}mm` : `Rain ${curRain}mm/h`
+      );
+    } else if (hasPeakRain) {
+      addTrigger(`未来 3h 降雨峰值 ${peakRain}mm/h`, `Next 3h Peak Rain ${peakRain}mm/h`);
+    }
+    if (hasStormWarning) addTrigger(`MET 官方雷暴警报生效中`, `MET Thunderstorm Warning active`);
   }
 
   const topStation = stations.find((s) => !s.isOffline) || stations[0] || null;
@@ -639,11 +663,11 @@ export async function getFloodStatus(options = {}) {
         : `🟢 一切正常 [${areaLabel}]：${topStation ? `${topStation.name} ${topStation.level}m` : '周边河道平稳'}${curRain > 0 ? ` · 当前微雨 ${curRain}mm/h` : ' · 无降雨'}${metNoteZh}`;
 
   const headlineEn = alertLevel === 'RED_ALERT'
-    ? `🚨 RED ALERT / DANGER [${areaLabel}]: ${triggers[0] || 'Danger water level'} — move vehicles & avoid low lanes`
+    ? `🚨 RED ALERT / DANGER [${areaLabel}]: ${triggersEn[0] || 'Danger water level'} — move vehicles & avoid low lanes`
     : alertLevel === 'WARNING'
-      ? `🟠 ORANGE WARN [${areaLabel}]: ${triggers.join(' · ')} — prepare to move vehicles`
+      ? `🟠 ORANGE WARN [${areaLabel}]: ${triggersEn.join(' · ')} — prepare to move vehicles`
       : alertLevel === 'ALERT'
-        ? `🟡 YELLOW ALERT [${areaLabel}]: ${triggers.join(' · ')} — monitor river & drainage`
+        ? `🟡 YELLOW ALERT [${areaLabel}]: ${triggersEn.join(' · ')} — monitor river & drainage`
         : `🟢 NORMAL [${areaLabel}]: ${topStation ? `${topStation.name} ${topStation.level}m` : 'Nearby rivers normal'}${curRain > 0 ? ` · Rain ${curRain}mm/h` : ' · Dry'}${metNoteEn}`;
 
   const payload = {
