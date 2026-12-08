@@ -275,12 +275,12 @@ async function fetchLocalRain(lat, lon) {
 }
 
 async function fetchNearbyPhysicalRainGauges(lat, lon) {
-  const hardDeadline = new Promise((resolve) => setTimeout(() => resolve([]), 7500));
+  const hardDeadline = new Promise((resolve) => setTimeout(() => resolve([]), 8500));
   const work = (async () => {
     try {
       if (!rainStationCatalog.list.length || Date.now() - rainStationCatalog.fetchedAt > RAIN_LIST_TTL_MS) {
         const resp = await fetch('https://infobanjirjps.selangor.gov.my/JPSAPI/api/StationRainfalls', {
-          signal: AbortSignal.timeout(4500)
+          signal: AbortSignal.timeout(6000)
         });
         if (resp.ok) {
           const list = await resp.json();
@@ -289,15 +289,27 @@ async function fetchNearbyPhysicalRainGauges(lat, lon) {
           }
         }
       }
-      const candidates = rainStationCatalog.list
+      const rawCandidates = rainStationCatalog.list
         .filter((s) => s && s.stationStatus === 1 && Number.isFinite(Number(s.latitude)) && Number.isFinite(Number(s.longitude)))
         .map((s) => ({
           ...s,
           distanceKm: Number(haversineKm(lat, lon, Number(s.latitude), Number(s.longitude)).toFixed(1))
         }))
         .filter((s) => s.distanceKm <= 35)
-        .sort((a, b) => a.distanceKm - b.distanceKm)
-        .slice(0, 4);
+        .sort((a, b) => a.distanceKm - b.distanceKm);
+
+      // Deduplicate co-located (F2) / same-coordinate gauges so outer-ring stations are covered
+      const seenSpots = new Set();
+      const candidates = [];
+      for (const c of rawCandidates) {
+        const baseName = String(c.stationName || '').replace(/\s*\(f2\)\s*$/i, '').trim().toLowerCase();
+        const coordKey = `${Number(c.latitude).toFixed(3)},${Number(c.longitude).toFixed(3)}`;
+        if (seenSpots.has(baseName) || seenSpots.has(coordKey)) continue;
+        seenSpots.add(baseName);
+        seenSpots.add(coordKey);
+        candidates.push(c);
+        if (candidates.length >= 6) break;
+      }
 
       if (candidates.length === 0) return [];
 
