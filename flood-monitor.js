@@ -274,6 +274,64 @@ async function fetchLocalRain(lat, lon) {
   }
 }
 
+async function fetchPublicInfoBanjirRainGauges(stateCode = 'SEL', keywords = []) {
+  const RF_STATE_MAP = { WPKL: 'WLH', KTN: 'KEL', SBH: 'SAB', SRW: 'SRK', WLH: 'PTJ' };
+  const rfState = encodeURIComponent(RF_STATE_MAP[stateCode] || stateCode || 'SEL');
+  const url = `https://publicinfobanjir.water.gov.my/wp-content/themes/shapely/agency/searchresultrainfall.php?state=${rfState}&district=ALL&station=ALL&loginStatus=0&language=en`;
+  try {
+    const resp = await fetch(url, {
+      headers: { 'User-Agent': 'Mozilla/5.0', 'Referer': 'https://publicinfobanjir.water.gov.my/' },
+      signal: AbortSignal.timeout(7000)
+    });
+    if (!resp.ok) return [];
+    const html = await resp.text();
+    const rows = html
+      .split(/<\/tr>/i)
+      .map((r) => [...r.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)].map((x) => decodeHtml(x[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '))))
+      .filter((c) => c.length >= 13 && /^\d+$/.test(c[0]));
+
+    const kwList = keywords.map((k) => String(k || '').toLowerCase()).filter(Boolean);
+    const parsed = rows.map((c) => {
+      const todayRaw = parseFloatSafe(c[11]);
+      const oneHrRaw = parseFloatSafe(c[12]);
+      const hourlyMm = oneHrRaw !== null && oneHrRaw >= 0 ? oneHrRaw : 0;
+      const dailyMm = todayRaw !== null && todayRaw >= 0 ? todayRaw : 0;
+      const hay = `${c[2]} ${c[3]}`.toLowerCase();
+      let score = hourlyMm * 2 + (dailyMm > 0 ? 1 : 0);
+      kwList.forEach((kw, idx) => {
+        if (hay.includes(kw)) score += 40 - Math.min(25, idx * 2);
+      });
+      return {
+        stationId: c[1],
+        name: c[2],
+        district: c[3],
+        basin: '',
+        distanceKm: null,
+        hourlyMm,
+        threeHourMm: 0,
+        dailyMm,
+        updatedAt: c[4],
+        _score: score
+      };
+    });
+
+    parsed.sort((a, b) => b._score - a._score);
+    const seen = new Set();
+    const picked = [];
+    for (const g of parsed) {
+      const base = g.name.replace(/\s*\(f2\)\s*$/i, '').trim().toLowerCase();
+      if (seen.has(base)) continue;
+      seen.add(base);
+      const { _score, ...clean } = g;
+      picked.push(clean);
+      if (picked.length >= 6) break;
+    }
+    return picked;
+  } catch {
+    return [];
+  }
+}
+
 async function fetchNearbyPhysicalRainGauges(lat, lon) {
   const hardDeadline = new Promise((resolve) => setTimeout(() => resolve([]), 8500));
   const work = (async () => {
@@ -481,11 +539,12 @@ export async function getFloodStatus(options = {}) {
   const areaTokens = name
     ? (customTokens.length > 0 ? customTokens : [loc.name.toLowerCase()])
     : (presetObj.areaTokens || ['selangor', 'petaling', 'klang', 'shah alam']);
-  const [jpsRes, metRes, rainRes, gaugeRes] = await Promise.allSettled([
+  const [jpsRes, metRes, rainRes, gaugeRes, pubGaugeRes] = await Promise.allSettled([
     fetchJpsStationsByState(stateCode === 'WPKL' ? 'SEL' : stateCode),
     fetchMetWarnings(areaTokens),
     fetchLocalRain(loc.lat, loc.lon),
-    stateCode === 'SEL' || stateCode === 'WPKL' ? fetchNearbyPhysicalRainGauges(loc.lat, loc.lon) : Promise.resolve([])
+    stateCode === 'SEL' || stateCode === 'WPKL' ? fetchNearbyPhysicalRainGauges(loc.lat, loc.lon) : Promise.resolve([]),
+    fetchPublicInfoBanjirRainGauges(stateCode === 'WPKL' ? 'SEL' : stateCode, [...loc.stationKeywords, ...areaTokens])
   ]);
 
   const allStations = jpsRes.status === 'fulfilled' ? jpsRes.value : [];
@@ -493,7 +552,19 @@ export async function getFloodStatus(options = {}) {
   const stations = rankStationsForLocation(allStations, loc.stationKeywords, Boolean(name));
   const warnings = metRes.status === 'fulfilled' ? metRes.value : [];
   const rain = rainRes.status === 'fulfilled' ? rainRes.value : null;
-  const rainGauges = gaugeRes.status === 'fulfilled' ? gaugeRes.value : [];
+  const selGauges = gaugeRes.status === 'fulfilled' ? gaugeRes.value : [];
+  const pubGauges = pubGaugeRes.status === 'fulfilled' ? pubGaugeRes.value : [];
+  let rainGauges = selGauges.length > 0 ? selGauges : pubGauges;
+  if (selGauges.length > 0 && pubGauges.length > 0 && name) {
+    const seen = new Set(selGauges.map((g) => g.name.replace(/\s*\(f2\)\s*$/i, '').trim().toLowerCase()));
+    const exactPub = pubGauges.filter((pg) => {
+      const base = pg.name.replace(/\s*\(f2\)\s*$/i, '').trim().toLowerCase();
+      return !seen.has(base) && customStationKws.some((kw) => base.includes(kw));
+    });
+    if (exactPub.length > 0) {
+      rainGauges = [...exactPub, ...selGauges].slice(0, 6);
+    }
+  }
 
   const dangerStations = stations.filter((s) => !s.isOffline && s.severity === 'DANGER');
   const warningStations = stations.filter((s) => !s.isOffline && s.severity === 'WARNING');

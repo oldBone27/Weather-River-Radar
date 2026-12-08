@@ -275,7 +275,7 @@
       document.getElementById('rainGrid').innerHTML = (d.rainGauges || []).map((g) => `
         <div class="rain-chip ${g.hourlyMm > 0 ? 'has-rain' : ''}">
           <div class="st-head"><span>🌧️ ${g.name}</span><span class="st-val" style="color:#38bdf8">${Number(g.hourlyMm || 0).toFixed(1)}mm/h</span></div>
-          <div class="st-meta">${en ? `Today ${Number(g.dailyMm || 0).toFixed(1)}mm` : `今日 ${Number(g.dailyMm || 0).toFixed(1)}mm`} · ${g.distanceKm} km</div>
+          <div class="st-meta">${en ? `Today ${Number(g.dailyMm || 0).toFixed(1)}mm` : `今日 ${Number(g.dailyMm || 0).toFixed(1)}mm`} · ${g.distanceKm != null ? `${g.distanceKm} km` : (g.district || 'JPS')}</div>
         </div>
       `).join('');
 
