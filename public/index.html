@@ -221,6 +221,14 @@
       document.getElementById('qrSummary').textContent = en ? '📱 Share / Scan QR (click to collapse)' : '📱 手机扫码打开（不用时点此收起）';
       document.getElementById('qrDesc').textContent = en ? 'Share this URL or QR with teammates:' : '把此链接或二维码分享给同事即可在手机打开：';
       document.getElementById('copyBtn').textContent = en ? '📋 Copy' : '📋 复制链接';
+      document.getElementById('footerNote').textContent = en
+        ? 'Auto-polls every 15m · JPS Public InfoBanjir + InfoBanjir Selangor + METMalaysia + Open-Meteo'
+        : '每 15 分钟自动静默刷新 · JPS Public InfoBanjir + InfoBanjir Selangor + METMalaysia + Open-Meteo';
+      if (!latestData) {
+        document.getElementById('summaryBox').textContent = en
+          ? '⏳ Syncing JPS water levels, rain gauges & METMalaysia...'
+          : '正在同步 JPS 水位、物理雨量筒与 METMalaysia 实况...';
+      }
     }
 
     function renderPresets() {
