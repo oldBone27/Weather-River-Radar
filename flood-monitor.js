@@ -255,10 +255,8 @@ async function fetchLocalRain(lat, lon) {
     const hourlyPrecip = Array.isArray(data?.hourly?.precipitation) ? data.hourly.precipitation : [];
 
     const nowHourIdx = Math.max(0, Math.min(23, new Date().getHours()));
-    const next3hMax = Math.max(
-      currentRain,
-      ...hourlyPrecip.slice(nowHourIdx, nowHourIdx + 3).map((v) => Number(v || 0))
-    );
+    const futureSlice = hourlyPrecip.slice(nowHourIdx + 1, nowHourIdx + 4).map((v) => Number(v || 0));
+    const next3hMax = futureSlice.length > 0 ? Math.max(...futureSlice) : 0;
 
     const wMeta = mapWeatherCode(weatherCode, currentRain);
     return {
@@ -430,6 +428,12 @@ export async function getFloodStatus(options = {}) {
     .map((x) => x.trim().toLowerCase())
     .filter((x) => x.length >= 2);
   const specificTokens = customTokens.filter((t) => !STATE_NAMES.has(t));
+  const GENERIC_PLACE_WORDS = new Set(['jalan', 'taman', 'kampung', 'kg', 'bandar', 'seksyen', 'section', 'persiaran', 'lorong', 'majlis', 'perbandaran', 'daerah', 'malaysia', 'hulu', 'kuala', 'batu', 'sungai', 'pulau', 'bukit', 'kota', 'padang', 'teluk', 'seri', 'sri', 'jaya', 'utama', 'baru', 'lama']);
+  const customWords = String(name || '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 3 && !GENERIC_PLACE_WORDS.has(w) && !STATE_NAMES.has(w));
+  const customStationKws = [...new Set([...specificTokens, ...customWords])];
   const resolvedLat = Number.isFinite(Number(lat)) ? Number(lat) : presetObj.lat;
   const resolvedLon = Number.isFinite(Number(lon)) ? Number(lon) : presetObj.lon;
   const stateCode = name ? resolveJpsStateCode(name, resolvedLat, resolvedLon) : 'SEL';
@@ -445,10 +449,10 @@ export async function getFloodStatus(options = {}) {
     waters: name ? [String(name).trim()] : presetObj.waters,
     stationKeywords: name
       ? (stateCode !== 'SEL' && stateCode !== 'WPKL'
-        ? (specificTokens.length > 0 ? specificTokens : customTokens)
+        ? (customStationKws.length > 0 ? customStationKws : customTokens)
         : (isKlZone
-          ? [...specificTokens, 'jalan 222', 'kg. gandhi', 'penchala', 'seri kembangan', 'batu caves', 'gombak', 'puchong drop', 'usj 1']
-          : [...specificTokens, 'shah alam', 'petaling', 'damansara', 'ttdi jaya', 'usj 1', 'puchong drop', 'bandar klang', 'sri muda']))
+          ? [...customStationKws, 'jalan 222', 'kg. gandhi', 'penchala', 'seri kembangan', 'batu caves', 'gombak']
+          : [...customStationKws, 'shah alam', 'petaling', 'damansara', 'ttdi jaya', 'usj 1', 'puchong drop', 'bandar klang', 'sri muda']))
       : presetObj.stationKeywords
   };
 
@@ -491,6 +495,7 @@ export async function getFloodStatus(options = {}) {
   const hasAlert = alertStations.length > 0;
   const riverElevated = hasWarning || hasAlert;
   const isExtremeRain = maxGauge1h >= 45 || curRain >= 45;
+  const isStrongRain = maxGauge1h >= 25 || curRain >= 25;
   const isHeavyRain = maxGauge1h >= 20 || curRain >= 20;
   const isModRain = maxGauge1h >= 10 || curRain >= 10;
   const hasPeakRain = peakRain >= 15 || maxGauge3h >= 30;
@@ -498,20 +503,26 @@ export async function getFloodStatus(options = {}) {
   let alertLevel = 'NORMAL';
   const triggers = [];
 
-  const warnSignalCount = [riverElevated, isHeavyRain || maxGauge1h >= 25 || curRain >= 25, hasPeakRain, hasStormWarning].filter(Boolean).length;
+  const redRule1 = hasDanger;
+  const redRule2 = hasWarning && isHeavyRain;
+  const redRule3 = isExtremeRain && (riverElevated || hasStormWarning);
 
-  if (hasDanger) {
+  const orangeRule1 = hasAlert && (isHeavyRain || hasStormWarning);
+  const orangeRule2 = hasWarning && (hasStormWarning || hasPeakRain);
+  const orangeRule3 = isStrongRain && (hasStormWarning || hasPeakRain);
+
+  if (redRule1) {
     alertLevel = 'RED_ALERT';
     triggers.push(`${dangerStations[0].name} 达 DANGER (${dangerStations[0].level}m)`);
-  } else if (hasWarning && isHeavyRain) {
+  } else if (redRule2) {
     alertLevel = 'RED_ALERT';
     triggers.push(`${warningStations[0].name} 达 WARNING (${warningStations[0].level}m) + 周边暴雨`);
-  } else if (isExtremeRain && (riverElevated || hasStormWarning)) {
+  } else if (redRule3) {
     alertLevel = 'RED_ALERT';
     triggers.push(maxGauge1h >= 45
       ? `极端暴雨 (${topGauge?.name || ''} 1h ${maxGauge1h}mm) + ${riverElevated ? '河道警戒' : 'MET 雷暴'}`
       : `极端暴雨 (${curRain}mm/h) + ${riverElevated ? '河道警戒' : 'MET 雷暴'}`);
-  } else if (warnSignalCount >= 2 && (riverElevated || isHeavyRain || maxGauge1h >= 25 || curRain >= 25)) {
+  } else if (orangeRule1 || orangeRule2 || orangeRule3) {
     alertLevel = 'WARNING';
     if (hasWarning) triggers.push(`${warningStations[0].name} 达 WARNING (${warningStations[0].level}m)`);
     else if (hasAlert) triggers.push(`${alertStations[0].name} 达 ALERT (${alertStations[0].level}m)`);
