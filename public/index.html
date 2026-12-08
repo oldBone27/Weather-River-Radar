@@ -296,7 +296,20 @@
     let abortCtrl = null;
     let reqSeq = 0;
 
-    async function refresh(force = false) {
+    function showSwitchingState(label) {
+      const en = lang === 'en';
+      const sBox = document.getElementById('summaryBox');
+      if (sBox) {
+        sBox.className = 'summary-box';
+        sBox.textContent = en ? `⏳ Switching to "${label}" and syncing stations...` : `⏳ 正在切换至「${label}」并同步周边河道...`;
+      }
+      const rg = document.getElementById('rainGrid');
+      const sg = document.getElementById('stationsGrid');
+      if (rg) rg.innerHTML = '';
+      if (sg) sg.innerHTML = `<div style="grid-column:1/-1;color:#94a3b8;font-size:13px;padding:10px 2px;">${en ? '⏳ Loading river & rain telemetry...' : '⏳ 正在加载新地区水文与雨量数据...'}</div>`;
+    }
+
+    async function refresh(force = false, retried = false) {
       const mySeq = ++reqSeq;
       if (abortCtrl) { try { abortCtrl.abort(); } catch {} }
       abortCtrl = new AbortController();
@@ -305,10 +318,16 @@
       else qs.set('preset', loc.preset || 'i-city');
       if (force) qs.set('refresh', '1');
       try {
-        const d = await (await fetch('/api/flood/status?' + qs.toString(), { signal: abortCtrl.signal })).json();
+        const resp = await fetch('/api/flood/status?' + qs.toString(), { signal: abortCtrl.signal });
+        const d = await resp.json();
         if (mySeq !== reqSeq) return;
         if (d?.ok) { latestData = d; renderData(); }
-      } catch {}
+      } catch (err) {
+        if (err?.name === 'AbortError' || mySeq !== reqSeq) return;
+        if (!retried) return refresh(false, true);
+        const sBox = document.getElementById('summaryBox');
+        if (sBox) sBox.textContent = lang === 'en' ? '⚠️ Network timeout — click Refresh to retry.' : '⚠️ 刷新超时，请点击「立即刷新」重试。';
+      }
     }
 
     async function resolvePlace(raw) {
@@ -333,7 +352,7 @@
       localStorage.setItem(LOC_KEY, JSON.stringify(loc));
       ackedSig = '';
       renderPresets();
-      document.getElementById('summaryText').textContent = (lang === 'en' ? '⏳ Switching to ' : '⏳ 正在切换至 ') + (p.label || p.name) + '...';
+      showSwitchingState(p.label || p.name);
       refresh(true);
     });
 
@@ -389,14 +408,24 @@
     const runCustom = async () => {
       const raw = document.getElementById('customInput').value.trim();
       if (!raw) return;
-      const r = await resolvePlace(raw);
-      if (!r) return alert('Location not found');
-      loc = { name: r.name, lat: r.lat, lon: r.lon };
-      localStorage.setItem(LOC_KEY, JSON.stringify(loc));
-      ackedSig = '';
-      renderPresets();
-      document.getElementById('summaryText').textContent = (lang === 'en' ? '⏳ Switching to ' : '⏳ 正在切换至 ') + (p.label || p.name) + '...';
-      refresh(true);
+      const btn = document.getElementById('setLocBtn');
+      if (btn) btn.disabled = true;
+      showSwitchingState(raw);
+      try {
+        const r = await resolvePlace(raw);
+        if (!r) {
+          const sBox = document.getElementById('summaryBox');
+          if (sBox) sBox.textContent = lang === 'en' ? `⚠️ Could not find "${raw}"` : `⚠️ 未找到「${raw}」，请尝试加城市名或经纬度`;
+          return;
+        }
+        loc = { name: r.name, lat: r.lat, lon: r.lon };
+        localStorage.setItem(LOC_KEY, JSON.stringify(loc));
+        ackedSig = '';
+        renderPresets();
+        await refresh(true);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
     };
     document.getElementById('setLocBtn').addEventListener('click', runCustom);
     document.getElementById('customInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') runCustom(); });

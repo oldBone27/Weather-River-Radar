@@ -109,7 +109,7 @@ async function fetchJpsStationsByState(stateCode = 'SEL') {
   const url = `https://publicinfobanjir.water.gov.my/index.php/aras-air/data-paras-air/aras-air-data/?state=${safeState}&district=ALL&station=ALL`;
   const resp = await fetch(url, {
     headers: { 'User-Agent': 'CY-Wong-HQ-FloodRadar/1.0' },
-    signal: AbortSignal.timeout(9500)
+    signal: AbortSignal.timeout(7500)
   });
   if (!resp.ok) throw new Error(`JPS HTTP ${resp.status}`);
   const html = await resp.text();
@@ -275,66 +275,70 @@ async function fetchLocalRain(lat, lon) {
 }
 
 async function fetchNearbyPhysicalRainGauges(lat, lon) {
-  try {
-    if (!rainStationCatalog.list.length || Date.now() - rainStationCatalog.fetchedAt > RAIN_LIST_TTL_MS) {
-      const resp = await fetch('https://infobanjirjps.selangor.gov.my/JPSAPI/api/StationRainfalls', {
-        signal: AbortSignal.timeout(8500)
-      });
-      if (resp.ok) {
-        const list = await resp.json();
-        if (Array.isArray(list)) {
-          rainStationCatalog = { fetchedAt: Date.now(), list };
+  const hardDeadline = new Promise((resolve) => setTimeout(() => resolve([]), 7500));
+  const work = (async () => {
+    try {
+      if (!rainStationCatalog.list.length || Date.now() - rainStationCatalog.fetchedAt > RAIN_LIST_TTL_MS) {
+        const resp = await fetch('https://infobanjirjps.selangor.gov.my/JPSAPI/api/StationRainfalls', {
+          signal: AbortSignal.timeout(4500)
+        });
+        if (resp.ok) {
+          const list = await resp.json();
+          if (Array.isArray(list)) {
+            rainStationCatalog = { fetchedAt: Date.now(), list };
+          }
         }
       }
-    }
-    const candidates = rainStationCatalog.list
-      .filter((s) => s && s.stationStatus === 1 && Number.isFinite(Number(s.latitude)) && Number.isFinite(Number(s.longitude)))
-      .map((s) => ({
-        ...s,
-        distanceKm: Number(haversineKm(lat, lon, Number(s.latitude), Number(s.longitude)).toFixed(1))
-      }))
-      .filter((s) => s.distanceKm <= 35)
-      .sort((a, b) => a.distanceKm - b.distanceKm)
-      .slice(0, 4);
+      const candidates = rainStationCatalog.list
+        .filter((s) => s && s.stationStatus === 1 && Number.isFinite(Number(s.latitude)) && Number.isFinite(Number(s.longitude)))
+        .map((s) => ({
+          ...s,
+          distanceKm: Number(haversineKm(lat, lon, Number(s.latitude), Number(s.longitude)).toFixed(1))
+        }))
+        .filter((s) => s.distanceKm <= 35)
+        .sort((a, b) => a.distanceKm - b.distanceKm)
+        .slice(0, 4);
 
-    if (candidates.length === 0) return [];
+      if (candidates.length === 0) return [];
 
-    const fetchOneGauge = async (c, timeoutMs) => {
-      const dResp = await fetch(`https://infobanjirjps.selangor.gov.my/JPSAPI/api/StationRainfalls/${c.stationId}`, {
-        signal: AbortSignal.timeout(timeoutMs)
-      });
-      if (!dResp.ok) return null;
-      const d = await dResp.json();
-      return {
-        stationId: c.stationId,
-        name: d.stationName || c.stationName,
-        district: c.districtName || '',
-        basin: c.mainRiverBasin || '',
-        distanceKm: c.distanceKm,
-        hourlyMm: Number(d.hourlyRainfall ?? 0),
-        threeHourMm: Number(d.threeHoursRainfall ?? 0),
-        dailyMm: Number(d.dailyRainfall ?? 0),
-        updatedAt: d.statusLastUpdate || ''
+      const fetchOneGauge = async (c, timeoutMs) => {
+        const dResp = await fetch(`https://infobanjirjps.selangor.gov.my/JPSAPI/api/StationRainfalls/${c.stationId}`, {
+          signal: AbortSignal.timeout(timeoutMs)
+        });
+        if (!dResp.ok) return null;
+        const d = await dResp.json();
+        return {
+          stationId: c.stationId,
+          name: d.stationName || c.stationName,
+          district: c.districtName || '',
+          basin: c.mainRiverBasin || '',
+          distanceKm: c.distanceKm,
+          hourlyMm: Number(d.hourlyRainfall ?? 0),
+          threeHourMm: Number(d.threeHoursRainfall ?? 0),
+          dailyMm: Number(d.dailyRainfall ?? 0),
+          updatedAt: d.statusLastUpdate || ''
+        };
       };
-    };
 
-    const firstPass = await Promise.allSettled(candidates.map((c) => fetchOneGauge(c, 5500)));
-    const gauges = [];
-    const retryList = [];
-    firstPass.forEach((res, idx) => {
-      if (res.status === 'fulfilled' && res.value) gauges.push(res.value);
-      else retryList.push(candidates[idx]);
-    });
-    if (retryList.length > 0) {
-      const secondPass = await Promise.allSettled(retryList.map((c) => fetchOneGauge(c, 4000)));
-      secondPass.forEach((res) => {
+      const firstPass = await Promise.allSettled(candidates.map((c) => fetchOneGauge(c, 3500)));
+      const gauges = [];
+      const retryList = [];
+      firstPass.forEach((res, idx) => {
         if (res.status === 'fulfilled' && res.value) gauges.push(res.value);
+        else retryList.push(candidates[idx]);
       });
+      if (retryList.length > 0) {
+        const secondPass = await Promise.allSettled(retryList.map((c) => fetchOneGauge(c, 2500)));
+        secondPass.forEach((res) => {
+          if (res.status === 'fulfilled' && res.value) gauges.push(res.value);
+        });
+      }
+      return gauges.sort((a, b) => a.distanceKm - b.distanceKm);
+    } catch {
+      return [];
     }
-    return gauges.sort((a, b) => a.distanceKm - b.distanceKm);
-  } catch {
-    return [];
-  }
+  })();
+  return Promise.race([work, hardDeadline]);
 }
 
 function rankStationsForLocation(stations, keywords = [], allowFallbackToState = false) {
@@ -499,6 +503,7 @@ export async function getFloodStatus(options = {}) {
   const isHeavyRain = maxGauge1h >= 20 || curRain >= 20;
   const isModRain = maxGauge1h >= 10 || curRain >= 10;
   const hasPeakRain = peakRain >= 15 || maxGauge3h >= 30;
+  const hasAnyRealRain = maxGauge1h >= 2 || curRain >= 2 || peakRain >= 5 || maxGauge3h >= 5;
 
   let alertLevel = 'NORMAL';
   const triggers = [];
@@ -529,7 +534,7 @@ export async function getFloodStatus(options = {}) {
     if (isHeavyRain) triggers.push(maxGauge1h >= 20 ? `物理雨量筒 ${topGauge?.name || ''} 1h ${maxGauge1h}mm` : `当前暴雨 ${curRain}mm/h`);
     if (hasPeakRain) triggers.push(`未来/3h 强降雨峰值 ${Math.max(peakRain, maxGauge3h)}mm`);
     if (hasStormWarning) triggers.push(`MET 官方雷暴警报`);
-  } else if (riverElevated || isModRain || hasPeakRain || hasStormWarning) {
+  } else if (riverElevated || isModRain || hasPeakRain || (hasStormWarning && hasAnyRealRain)) {
     alertLevel = 'ALERT';
     if (hasWarning) triggers.push(`${warningStations[0].name} 达 WARNING (${warningStations[0].level}m，暂无伴随暴雨)`);
     else if (hasAlert) triggers.push(`${alertStations[0].name} 达 ALERT (${alertStations[0].level}m)`);
@@ -540,13 +545,15 @@ export async function getFloodStatus(options = {}) {
 
   const topStation = stations.find((s) => !s.isOffline) || stations[0] || null;
   const areaLabel = loc.name.split('·')[0].trim();
+  const metNoteZh = hasStormWarning && alertLevel === 'NORMAL' ? ' · MET 周边雷暴留意(本地无雨)' : '';
+  const metNoteEn = hasStormWarning && alertLevel === 'NORMAL' ? ' · MET Advisory (local dry)' : '';
   const headlineZh = alertLevel === 'RED_ALERT'
     ? `🚨 红警 DANGER [${areaLabel}]：${triggers[0] || '河道达危险水位'}，请立即移车或避开低洼路段`
     : alertLevel === 'WARNING'
       ? `🟠 橘色预警 WARN [${areaLabel}]：${triggers.join(' · ')}，请准备移车与关注积水`
       : alertLevel === 'ALERT'
         ? `🟡 黄色警戒 ALERT [${areaLabel}]：${triggers.join(' · ')}，留意河水与排水变化`
-        : `🟢 一切正常 [${areaLabel}]：${topStation ? `${topStation.name} ${topStation.level}m` : '周边河道平稳'}${curRain > 0 ? ` · 当前微雨 ${curRain}mm/h` : ' · 无降雨'}`;
+        : `🟢 一切正常 [${areaLabel}]：${topStation ? `${topStation.name} ${topStation.level}m` : '周边河道平稳'}${curRain > 0 ? ` · 当前微雨 ${curRain}mm/h` : ' · 无降雨'}${metNoteZh}`;
 
   const headlineEn = alertLevel === 'RED_ALERT'
     ? `🚨 RED ALERT / DANGER [${areaLabel}]: ${triggers[0] || 'Danger water level'} — move vehicles & avoid low lanes`
@@ -554,7 +561,7 @@ export async function getFloodStatus(options = {}) {
       ? `🟠 ORANGE WARN [${areaLabel}]: ${triggers.join(' · ')} — prepare to move vehicles`
       : alertLevel === 'ALERT'
         ? `🟡 YELLOW ALERT [${areaLabel}]: ${triggers.join(' · ')} — monitor river & drainage`
-        : `🟢 NORMAL [${areaLabel}]: ${topStation ? `${topStation.name} ${topStation.level}m` : 'Nearby rivers normal'}${curRain > 0 ? ` · Rain ${curRain}mm/h` : ' · Dry'}`;
+        : `🟢 NORMAL [${areaLabel}]: ${topStation ? `${topStation.name} ${topStation.level}m` : 'Nearby rivers normal'}${curRain > 0 ? ` · Rain ${curRain}mm/h` : ' · Dry'}${metNoteEn}`;
 
   const payload = {
     ok: true,
