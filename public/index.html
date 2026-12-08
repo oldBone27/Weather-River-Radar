@@ -293,13 +293,22 @@
       renderPresets();
     }
 
+    let abortCtrl = null;
+    let reqSeq = 0;
+
     async function refresh(force = false) {
+      const mySeq = ++reqSeq;
+      if (abortCtrl) { try { abortCtrl.abort(); } catch {} }
+      abortCtrl = new AbortController();
       const qs = new URLSearchParams();
       if (loc.name) { qs.set('name', loc.name); if (loc.lat != null) { qs.set('lat', loc.lat); qs.set('lon', loc.lon); } }
       else qs.set('preset', loc.preset || 'i-city');
       if (force) qs.set('refresh', '1');
-      const d = await (await fetch('/api/flood/status?' + qs.toString())).json();
-      if (d?.ok) { latestData = d; renderData(); }
+      try {
+        const d = await (await fetch('/api/flood/status?' + qs.toString(), { signal: abortCtrl.signal })).json();
+        if (mySeq !== reqSeq) return;
+        if (d?.ok) { latestData = d; renderData(); }
+      } catch {}
     }
 
     async function resolvePlace(raw) {
@@ -322,7 +331,10 @@
       if (!p) return;
       loc = p.preset ? { preset: p.preset } : { name: p.name, lat: p.lat, lon: p.lon };
       localStorage.setItem(LOC_KEY, JSON.stringify(loc));
-      ackedSig = ''; refresh(true);
+      ackedSig = '';
+      renderPresets();
+      document.getElementById('summaryText').textContent = (lang === 'en' ? '⏳ Switching to ' : '⏳ 正在切换至 ') + (p.label || p.name) + '...';
+      refresh(true);
     });
 
     document.getElementById('editList').addEventListener('click', async (e) => {
@@ -381,7 +393,10 @@
       if (!r) return alert('Location not found');
       loc = { name: r.name, lat: r.lat, lon: r.lon };
       localStorage.setItem(LOC_KEY, JSON.stringify(loc));
-      ackedSig = ''; refresh(true);
+      ackedSig = '';
+      renderPresets();
+      document.getElementById('summaryText').textContent = (lang === 'en' ? '⏳ Switching to ' : '⏳ 正在切换至 ') + (p.label || p.name) + '...';
+      refresh(true);
     };
     document.getElementById('setLocBtn').addEventListener('click', runCustom);
     document.getElementById('customInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') runCustom(); });
