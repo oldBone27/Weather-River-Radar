@@ -124,8 +124,12 @@
           <button type="button" id="resetPresetsBtn">↺ 恢复默认</button>
         </div>
       </div>
-      <div class="row" style="margin-top:9px;">
-        <input type="text" id="customInput" placeholder="输入自定义地点或经纬度 (如：Bangsar South / 3.065, 101.484)..." />
+      <div class="row" id="customSearchRow" style="margin-top:9px;">
+        <div style="position:relative;flex:1;min-width:220px;display:flex;align-items:center;">
+          <input type="text" id="customInput" style="width:100%;padding-right:32px;" placeholder="输入自定义地点或经纬度 (如：Bangsar South / 3.065, 101.484)..." autocomplete="off" />
+          <button type="button" id="clearInputBtn" hidden aria-label="Clear" style="position:absolute;right:8px;background:none;border:none;color:#94a3b8;cursor:pointer;font-size:13px;padding:4px 6px;line-height:1;">✕</button>
+          <div id="suggestDrop" hidden style="position:absolute;top:calc(100% + 4px);left:0;right:0;z-index:80;background:#111827;border:1px solid #334155;border-radius:10px;box-shadow:0 12px 28px rgba(0,0,0,0.45);max-height:240px;overflow-y:auto;"></div>
+        </div>
         <button type="button" id="setLocBtn">📍 切换地点</button>
         <button type="button" class="primary" id="refreshBtn">🔄 立即刷新</button>
       </div>
@@ -413,8 +417,35 @@
       refresh(true);
     });
 
+    const HIST_KEY = 'wrr_hist_v1';
+    let searchHist = (() => { try { const h = JSON.parse(localStorage.getItem(HIST_KEY) || '[]'); return Array.isArray(h) ? h : []; } catch { return []; } })();
+    const pushHist = (p) => {
+      if (!p?.name || !Number.isFinite(Number(p.lat))) return;
+      searchHist = [{ name: p.name, lat: Number(p.lat), lon: Number(p.lon) }, ...searchHist.filter((x) => x.name !== p.name)].slice(0, 6);
+      try { localStorage.setItem(HIST_KEY, JSON.stringify(searchHist)); } catch {}
+    };
+    const esc = (s) => String(s || '').replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+    const applyPickedPlace = async (p) => {
+      const inp = document.getElementById('customInput');
+      const clr = document.getElementById('clearInputBtn');
+      const drop = document.getElementById('suggestDrop');
+      if (inp) inp.value = p.name;
+      if (clr) clr.hidden = !p.name;
+      if (drop) drop.hidden = true;
+      loc = { name: p.name, lat: Number(p.lat), lon: Number(p.lon) };
+      localStorage.setItem(LOC_KEY, JSON.stringify(loc));
+      pushHist(loc);
+      ackedSig = '';
+      renderPresets();
+      showSwitchingState(p.name);
+      await refresh(true);
+    };
+
     const runCustom = async () => {
-      const raw = document.getElementById('customInput').value.trim();
+      const inp = document.getElementById('customInput');
+      const drop = document.getElementById('suggestDrop');
+      if (drop) drop.hidden = true;
+      const raw = inp.value.trim();
       if (!raw) return;
       const btn = document.getElementById('setLocBtn');
       if (btn) btn.disabled = true;
@@ -426,17 +457,82 @@
           if (sBox) sBox.textContent = lang === 'en' ? `⚠️ Could not find "${raw}"` : `⚠️ 未找到「${raw}」，请尝试加城市名或经纬度`;
           return;
         }
-        loc = { name: r.name, lat: r.lat, lon: r.lon };
-        localStorage.setItem(LOC_KEY, JSON.stringify(loc));
-        ackedSig = '';
-        renderPresets();
-        await refresh(true);
+        await applyPickedPlace(r);
       } finally {
         if (btn) btn.disabled = false;
       }
     };
     document.getElementById('setLocBtn').addEventListener('click', runCustom);
-    document.getElementById('customInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') runCustom(); });
+    (() => {
+      const inp = document.getElementById('customInput');
+      const clr = document.getElementById('clearInputBtn');
+      const drop = document.getElementById('suggestDrop');
+      let deb = null, geoAbort = null, curItems = [];
+      const renderDrop = (items) => {
+        curItems = items;
+        if (!items.length) { drop.hidden = true; return; }
+        drop.innerHTML = items.map((it, idx) => {
+          const parts = String(it.name || '').split(',');
+          const main = parts[0]?.trim() || it.name;
+          const sub = parts.slice(1).join(',').trim();
+          return `<div data-sugg="${idx}" style="display:flex;align-items:center;gap:10px;padding:9px 12px;cursor:pointer;border-bottom:1px solid #1e293b;font-size:13px;">
+            <span style="opacity:0.75;flex-shrink:0;">${it.isHist ? '🕒' : '📍'}</span>
+            <span style="min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+              <strong style="color:#e2e8f0;">${esc(main)}</strong>
+              ${sub ? `<span style="color:#94a3b8;margin-left:6px;font-size:11.5px;">${esc(sub)}</span>` : ''}
+            </span>
+          </div>`;
+        }).join('');
+        drop.hidden = false;
+      };
+      const syncClr = () => { if (clr) clr.hidden = !inp.value; };
+      inp.addEventListener('focus', () => {
+        syncClr();
+        if (!inp.value.trim() && searchHist.length) renderDrop(searchHist.map((h) => ({ ...h, isHist: true })));
+      });
+      inp.addEventListener('input', () => {
+        syncClr();
+        clearTimeout(deb);
+        const q = inp.value.trim();
+        if (!q) {
+          if (searchHist.length) renderDrop(searchHist.map((h) => ({ ...h, isHist: true })));
+          else drop.hidden = true;
+          return;
+        }
+        if (q.length < 2 || /^-?\d+(?:\.\d+)?\s*,/.test(q)) { drop.hidden = true; return; }
+        const hMatches = searchHist.filter((h) => h.name.toLowerCase().includes(q.toLowerCase())).map((h) => ({ ...h, isHist: true }));
+        if (hMatches.length) renderDrop(hMatches);
+        deb = setTimeout(async () => {
+          if (geoAbort) try { geoAbort.abort(); } catch {}
+          geoAbort = new AbortController();
+          try {
+            const g = await (await fetch('/api/flood/geocode?q=' + encodeURIComponent(q), { signal: geoAbort.signal })).json();
+            if (inp.value.trim() !== q) return;
+            const live = (g?.results || []).map((r) => ({ ...r, isHist: false }));
+            const merged = [...hMatches];
+            for (const r of live) { if (!merged.some((m) => m.name === r.name)) merged.push(r); }
+            renderDrop(merged.slice(0, 6));
+          } catch {}
+        }, 300);
+      });
+      drop.addEventListener('mousedown', (e) => {
+        const row = e.target.closest('[data-sugg]');
+        if (!row) return;
+        e.preventDefault();
+        const picked = curItems[Number(row.dataset.sugg)];
+        if (picked) applyPickedPlace(picked);
+      });
+      clr.addEventListener('click', () => {
+        inp.value = ''; syncClr(); inp.focus();
+        if (searchHist.length) renderDrop(searchHist.map((h) => ({ ...h, isHist: true })));
+        else drop.hidden = true;
+      });
+      document.addEventListener('click', (e) => { if (!e.target.closest('#customSearchRow')) drop.hidden = true; });
+      inp.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); drop.hidden = true; runCustom(); }
+        else if (e.key === 'Escape') { drop.hidden = true; }
+      });
+    })();
     document.getElementById('refreshBtn').addEventListener('click', () => refresh(true));
     document.getElementById('drillBtn').addEventListener('click', () => { drill = true; renderData(); });
     document.getElementById('ackBtn').addEventListener('click', () => { drill = false; if (latestData) ackedSig = `${latestData.alertLevel}:${(latestData.triggers || []).join('|')}`; renderData(); });
