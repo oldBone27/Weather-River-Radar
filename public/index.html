@@ -248,6 +248,8 @@
           <input type="text" data-f="label" value="${p.label}" style="max-width:180px;" />
           <input type="text" data-f="name" value="${p.name}" />
           <input type="text" data-f="coords" value="${Number(p.lat).toFixed(4)}, ${Number(p.lon).toFixed(4)}" style="max-width:140px;font-family:monospace;" />
+          <button type="button" data-up="${i}" ${i === 0 ? 'disabled' : ''}>↑</button>
+          <button type="button" data-down="${i}" ${i === presets.length - 1 ? 'disabled' : ''}>↓</button>
           <button type="button" data-save="${i}">✓</button>
           <button type="button" data-del="${i}">✕</button>
         </div>
@@ -369,6 +371,26 @@
     });
 
     document.getElementById('editList').addEventListener('click', async (e) => {
+      const up = e.target.closest('[data-up]');
+      if (up) {
+        const i = Number(up.dataset.up);
+        if (i > 0) {
+          [presets[i - 1], presets[i]] = [presets[i], presets[i - 1]];
+          localStorage.setItem(PRESETS_KEY, JSON.stringify(presets));
+          renderPresets();
+        }
+        return;
+      }
+      const down = e.target.closest('[data-down]');
+      if (down) {
+        const i = Number(down.dataset.down);
+        if (i < presets.length - 1) {
+          [presets[i + 1], presets[i]] = [presets[i], presets[i + 1]];
+          localStorage.setItem(PRESETS_KEY, JSON.stringify(presets));
+          renderPresets();
+        }
+        return;
+      }
       const del = e.target.closest('[data-del]');
       if (del && presets.length > 1) {
         presets.splice(Number(del.dataset.del), 1);

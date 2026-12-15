@@ -9,7 +9,7 @@ export const FLOOD_PRESETS = {
     highways: ['Federal Highway', 'NKVE'],
     waters: ['Klang River (Sg. Klang)', 'Seksyen 7 Lake Garden', 'Shah Alam Lake Garden (West)'],
     areaTokens: ['selangor', 'klang', 'petaling', 'shah alam'],
-    stationKeywords: ['bandar klang', 'sri muda', 'rasau', 'renggam', 'ttdi jaya', 'puchong drop', 'usj 1', 'sungai klang', 'sg. klang', 'kg. lombong', 'damansara']
+    stationKeywords: ['bandar klang', 'sri muda', 'rasau', 'renggam', 'ttdi jaya', 'puchong drop', 'usj 1', 'kg. lombong', 'damansara', 'tugu keris']
   },
   'subang-fed': {
     id: 'subang-fed',
@@ -413,10 +413,12 @@ async function fetchNearbyPhysicalRainGauges(lat, lon) {
 
 function rankStationsForLocation(stations, keywords = [], allowFallbackToState = false) {
   const kwList = keywords.map((k) => String(k || '').toLowerCase()).filter(Boolean);
+  const allowCoastal = kwList.some((k) => /muara|pelabuhan|port\s*klang/.test(k));
   const matchedScored = [];
   const allScored = [];
   for (const st of stations) {
     const hay = `${st.name} ${st.district} ${st.mainBasin} ${st.subBasin}`.toLowerCase();
+    if (!allowCoastal && /selat muara klang/i.test(st.name || '')) continue;
     let kwScore = 0;
     kwList.forEach((kw, idx) => {
       if (hay.includes(kw)) kwScore += 30 - Math.min(20, idx * 2);
