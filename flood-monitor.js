@@ -577,6 +577,8 @@ export async function getFloodStatus(options = {}) {
   const maxGauge1h = rainGauges.reduce((mx, g) => Math.max(mx, Number(g.hourlyMm || 0)), 0);
   const maxGauge3h = rainGauges.reduce((mx, g) => Math.max(mx, Number(g.threeHourMm || 0)), 0);
   const topGauge = rainGauges.find((g) => g.hourlyMm === maxGauge1h) || rainGauges[0] || null;
+  const effectiveCurRain = Number(Math.max(curRain, maxGauge1h).toFixed(1));
+  const rainDisplay = rain ? { ...rain, currentMm: effectiveCurRain, modelCurrentMm: curRain } : { currentMm: effectiveCurRain, next3hPeakMm: 0 };
   const hasStormWarning = warnings.some((w) => /thunderstorm|heavy rain|hujan lebat|ribut petir/i.test(`${w.titleEn} ${w.titleBm} ${w.textEn}`));
 
   const hasDanger = dangerStations.length > 0;
@@ -596,11 +598,11 @@ export async function getFloodStatus(options = {}) {
   const addTrigger = (zh, en) => { triggers.push(zh); triggersEn.push(en); };
 
   const redRule1 = hasDanger;
-  const redRule2 = hasWarning && isHeavyRain;
-  const redRule3 = isExtremeRain && riverElevated;
+  const redRule2 = hasWarning && isExtremeRain;
+  const redRule3 = false;
 
   const orangeRule1 = hasAlert && isHeavyRain;
-  const orangeRule2 = hasWarning && (hasStormWarning || hasPeakRain || isModRain);
+  const orangeRule2 = hasWarning && (isHeavyRain || hasStormWarning || hasPeakRain || isModRain);
   const orangeRule3 = false;
 
   if (redRule1) {
@@ -612,18 +614,8 @@ export async function getFloodStatus(options = {}) {
   } else if (redRule2) {
     alertLevel = 'RED_ALERT';
     addTrigger(
-      `${warningStations[0].name} 达 WARNING (${warningStations[0].level}m) + 周边暴雨`,
-      `${warningStations[0].name} at WARNING (${warningStations[0].level}m) + Heavy Rain`
-    );
-  } else if (redRule3) {
-    alertLevel = 'RED_ALERT';
-    addTrigger(
-      maxGauge1h >= 45
-        ? `极端暴雨 (${topGauge?.name || ''} 1h ${maxGauge1h}mm) + ${riverElevated ? '河道警戒' : 'MET 雷暴'}`
-        : `极端暴雨 (${curRain}mm/h) + ${riverElevated ? '河道警戒' : 'MET 雷暴'}`,
-      maxGauge1h >= 45
-        ? `Extreme Rain (${topGauge?.name || ''} 1h ${maxGauge1h}mm) + ${riverElevated ? 'River Alert' : 'MET Storm'}`
-        : `Extreme Rain (${curRain}mm/h) + ${riverElevated ? 'River Alert' : 'MET Storm'}`
+      `${warningStations[0].name} 达 WARNING (${warningStations[0].level}m) + 极端暴雨 (${effectiveCurRain}mm/h)`,
+      `${warningStations[0].name} at WARNING (${warningStations[0].level}m) + Extreme Rain (${effectiveCurRain}mm/h)`
     );
   } else if (orangeRule1 || orangeRule2 || orangeRule3) {
     alertLevel = 'WARNING';
@@ -662,7 +654,7 @@ export async function getFloodStatus(options = {}) {
       ? `🟠 橘色预警 WARN [${areaLabel}]：${triggers.join(' · ')}，请准备移车与关注积水`
       : alertLevel === 'ALERT'
         ? `🟡 黄色警戒 ALERT [${areaLabel}]：${triggers.join(' · ')}，留意河水与排水变化`
-        : `🟢 一切正常 [${areaLabel}]：${topStation ? `${topStation.name} ${topStation.level}m` : '周边河道平稳'}${curRain > 0 ? ` · 当前微雨 ${curRain}mm/h` : ' · 无降雨'}${metNoteZh}`;
+        : `🟢 一切正常 [${areaLabel}]：${topStation ? `${topStation.name} ${topStation.level}m` : '周边河道平稳'}${effectiveCurRain > 0 ? ` · 当前微雨 ${effectiveCurRain}mm/h` : ' · 无降雨'}${metNoteZh}`;
 
   const headlineEn = alertLevel === 'RED_ALERT'
     ? `🚨 RED ALERT / DANGER [${areaLabel}]: ${triggersEn[0] || 'Danger water level'} — move vehicles & avoid low lanes`
@@ -670,7 +662,7 @@ export async function getFloodStatus(options = {}) {
       ? `🟠 ORANGE WARN [${areaLabel}]: ${triggersEn.join(' · ')} — prepare to move vehicles`
       : alertLevel === 'ALERT'
         ? `🟡 YELLOW ALERT [${areaLabel}]: ${triggersEn.join(' · ')} — monitor river & drainage`
-        : `🟢 NORMAL [${areaLabel}]: ${topStation ? `${topStation.name} ${topStation.level}m` : 'Nearby rivers normal'}${curRain > 0 ? ` · Rain ${curRain}mm/h` : ' · Dry'}${metNoteEn}`;
+        : `🟢 NORMAL [${areaLabel}]: ${topStation ? `${topStation.name} ${topStation.level}m` : 'Nearby rivers normal'}${effectiveCurRain > 0 ? ` · Rain ${effectiveCurRain}mm/h` : ' · Dry'}${metNoteEn}`;
 
   const payload = {
     ok: true,
@@ -680,7 +672,7 @@ export async function getFloodStatus(options = {}) {
     triggers,
     headlineZh,
     headlineEn,
-    rain,
+    rain: rainDisplay,
     rainGauges,
     warnings,
     stations,
