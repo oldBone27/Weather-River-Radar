@@ -1,0 +1,17 @@
+name: Flood Alert Telegram Cron
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    if: ${{ secrets.FLOOD_NOTIFY_URL != '' }}
+    steps:
+      - name: Trigger Netlify flood-notify
+        run: |
+          curl -fsS -m 20 \
+            -H "x-notify-secret: ${{ secrets.NOTIFY_SECRET }}" \
+            "${{ secrets.FLOOD_NOTIFY_URL }}"

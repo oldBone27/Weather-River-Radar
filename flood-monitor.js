@@ -382,6 +382,8 @@ async function fetchNearbyPhysicalRainGauges(lat, lon) {
           name: d.stationName || c.stationName,
           district: c.districtName || '',
           basin: c.mainRiverBasin || '',
+          lat: Number(c.latitude),
+          lon: Number(c.longitude),
           distanceKm: c.distanceKm,
           hourlyMm: Number(d.hourlyRainfall ?? 0),
           threeHourMm: Number(d.threeHoursRainfall ?? 0),
@@ -598,7 +600,7 @@ export async function getFloodStatus(options = {}) {
   const addTrigger = (zh, en) => { triggers.push(zh); triggersEn.push(en); };
 
   const redRule1 = hasDanger;
-  const redRule2 = hasWarning && isExtremeRain;
+  const redRule2 = false;
   const redRule3 = false;
 
   const orangeRule1 = hasAlert && isHeavyRain;

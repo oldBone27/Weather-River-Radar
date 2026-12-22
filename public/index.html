@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#0b111c" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="stylesheet" href="/vendor/leaflet/leaflet.css" />
+  <script src="/vendor/leaflet/leaflet.js"></script>
   <title>🌊 Weather &amp; River Radar</title>
   <style>
     :root {
@@ -144,6 +147,10 @@
         <button type="button" id="soundBtn">🔊 提示音: 开</button>
       </div>
       <div class="rain-grid" id="rainGrid"></div>
+      <details class="qr-box" id="mapDetails" style="margin-top:4px;">
+        <summary id="mapSummary">🗺️ 实时雨量地图 (OpenStreetMap 免费底图 · 点击展开/收起)</summary>
+        <div id="radarMap" style="height:260px;width:100%;border-radius:10px;margin-top:10px;background:#0f172a;border:1px solid #253449;"></div>
+      </details>
       <div class="st-grid" id="stationsGrid"></div>
     </div>
 
@@ -223,6 +230,7 @@
       document.getElementById('saveCurBtn').textContent = en ? '📌 Save Current' : '📌 收藏当前';
       document.getElementById('resetPresetsBtn').textContent = en ? '↺ Reset' : '↺ 恢复默认';
       document.getElementById('qrSummary').textContent = en ? '📱 Share / Scan QR (click to collapse)' : '📱 手机扫码打开（不用时点此收起）';
+      document.getElementById('mapSummary').textContent = en ? '🗺️ Live Rain Map (OpenStreetMap Free Layer · click to toggle)' : '🗺️ 实时雨量地图 (OpenStreetMap 免费底图 · 点击展开/收起)';
       document.getElementById('qrDesc').textContent = en ? 'Share this URL or QR with teammates:' : '把此链接或二维码分享给同事即可在手机打开：';
       document.getElementById('copyBtn').textContent = en ? '📋 Copy' : '📋 复制链接';
       document.getElementById('footerNote').textContent = en
@@ -305,7 +313,45 @@
       document.getElementById('shareUrl').textContent = share;
       document.getElementById('qrImg').src = `https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodeURIComponent(share)}`;
       renderPresets();
+      renderRadarMap();
     }
+
+    let leafletMap = null;
+    let leafletLayer = null;
+    function renderRadarMap() {
+      const box = document.getElementById('radarMap');
+      const det = document.getElementById('mapDetails');
+      if (!box || !det?.open || typeof window.L === 'undefined' || !latestData?.location) return;
+      const lat = Number(latestData.location.lat);
+      const lon = Number(latestData.location.lon);
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+      if (!leafletMap) {
+        leafletMap = window.L.map(box, { zoomControl: true }).setView([lat, lon], 12);
+        window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          attribution: '&copy; OpenStreetMap',
+          maxZoom: 18
+        }).addTo(leafletMap);
+        leafletLayer = window.L.layerGroup().addTo(leafletMap);
+      } else {
+        leafletMap.setView([lat, lon], 12);
+        leafletLayer.clearLayers();
+      }
+      setTimeout(() => { try { leafletMap.invalidateSize(); } catch {} }, 120);
+      window.L.marker([lat, lon]).addTo(leafletLayer).bindPopup(`<b>📍 ${esc(latestData.location.name || 'Selected')}</b>`);
+      for (const g of (latestData.rainGauges || [])) {
+        if (!Number.isFinite(Number(g.lat)) || !Number.isFinite(Number(g.lon))) continue;
+        const mm = Number(g.hourlyMm || 0);
+        const color = mm >= 45 ? '#ef4444' : mm >= 20 ? '#f97316' : mm >= 1 ? '#eab308' : '#38bdf8';
+        window.L.circleMarker([Number(g.lat), Number(g.lon)], {
+          radius: mm >= 20 ? 11 : 8,
+          color,
+          fillColor: color,
+          fillOpacity: 0.45,
+          weight: 2
+        }).addTo(leafletLayer).bindPopup(`<b>🌧️ ${esc(g.name)}</b><br/>1h: ${mm.toFixed(1)}mm/h<br/>Today: ${Number(g.dailyMm || 0).toFixed(1)}mm`);
+      }
+    }
+    document.getElementById('mapDetails')?.addEventListener('toggle', renderRadarMap);
 
     let abortCtrl = null;
     let reqSeq = 0;

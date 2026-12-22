@@ -16,6 +16,11 @@
   status = 200
 
 [[redirects]]
+  from = "/api/flood/notify"
+  to = "/.netlify/functions/flood-notify"
+  status = 200
+
+[[redirects]]
   from = "/health"
   to = "/.netlify/functions/health"
   status = 200
