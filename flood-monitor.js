@@ -297,9 +297,9 @@ async function fetchPublicInfoBanjirRainGauges(stateCode = 'SEL', keywords = [])
       const hourlyMm = oneHrRaw !== null && oneHrRaw >= 0 ? oneHrRaw : 0;
       const dailyMm = todayRaw !== null && todayRaw >= 0 ? todayRaw : 0;
       const hay = `${c[2]} ${c[3]}`.toLowerCase();
-      let score = hourlyMm * 2 + (dailyMm > 0 ? 1 : 0);
+      let kwScore = 0;
       kwList.forEach((kw, idx) => {
-        if (hay.includes(kw)) score += 40 - Math.min(25, idx * 2);
+        if (hay.includes(kw)) kwScore += 40 - Math.min(25, idx * 2);
       });
       return {
         stationId: c[1],
@@ -311,18 +311,20 @@ async function fetchPublicInfoBanjirRainGauges(stateCode = 'SEL', keywords = [])
         threeHourMm: 0,
         dailyMm,
         updatedAt: c[4],
-        _score: score
+        _kwScore: kwScore,
+        _score: kwScore * 10 + hourlyMm + (dailyMm > 0 ? 1 : 0)
       };
     });
 
-    parsed.sort((a, b) => b._score - a._score);
+    const matchedOnly = parsed.filter((g) => g._kwScore > 0);
+    matchedOnly.sort((a, b) => b._score - a._score);
     const seen = new Set();
     const picked = [];
-    for (const g of parsed) {
+    for (const g of matchedOnly) {
       const base = g.name.replace(/\s*\(f2\)\s*$/i, '').trim().toLowerCase();
       if (seen.has(base)) continue;
       seen.add(base);
-      const { _score, ...clean } = g;
+      const { _kwScore, _score, ...clean } = g;
       picked.push(clean);
       if (picked.length >= 6) break;
     }
@@ -353,7 +355,7 @@ async function fetchNearbyPhysicalRainGauges(lat, lon) {
           ...s,
           distanceKm: Number(haversineKm(lat, lon, Number(s.latitude), Number(s.longitude)).toFixed(1))
         }))
-        .filter((s) => s.distanceKm <= 35)
+        .filter((s) => s.distanceKm <= 15)
         .sort((a, b) => a.distanceKm - b.distanceKm);
 
       // Deduplicate co-located (F2) / same-coordinate gauges so outer-ring stations are covered

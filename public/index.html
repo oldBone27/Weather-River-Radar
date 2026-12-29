@@ -141,7 +141,7 @@
     <div class="card" style="display:flex;flex-direction:column;gap:10px;">
       <div class="summary-box" id="summaryBox">正在同步 JPS 水位、物理雨量筒与 METMalaysia 实况...</div>
       <div class="row">
-        <button type="button" class="danger" id="drillBtn">🚨 舰桥红警演习测试</button>
+        <button type="button" class="danger" id="drillBtn" hidden>🚨 舰桥红警演习测试</button>
         <button type="button" class="confirm" id="ackBtn" hidden>✅ 已收到（解除红警）</button>
         <button type="button" id="snoozeBtn" hidden>⏸ 暂缓 30m</button>
         <button type="button" id="soundBtn">🔊 提示音: 开</button>
@@ -249,7 +249,7 @@
       document.getElementById('presetsRow').innerHTML = presets.map((p) => {
         const active = p.preset && !loc.name ? loc.preset === p.preset : (loc.name === p.name && Math.abs((loc.lat || 0) - p.lat) < 0.005);
         return `<button type="button" class="preset-btn ${active ? 'active' : ''}" data-pid="${p.id}">${p.label}</button>`;
-      }).join('') + `<button type="button" class="manage-btn ${edOpen ? 'active' : ''}" id="manageBtn">${en ? '⚙️ Edit Presets' : '⚙️ 管理常用地点'}</button>`;
+      }).join('');
 
       document.getElementById('editList').innerHTML = presets.map((p, i) => `
         <div class="row" data-idx="${i}">
